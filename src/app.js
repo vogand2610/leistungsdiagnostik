@@ -47,7 +47,7 @@ const CATS_SHORT=['weit über','über','Durchschnitt','unter','weit unter'];
 let DB=null;
 let dirty=false, saveErr=false, persisted=false, saveChain=Promise.resolve(), installPrompt=null;
 /* Online-Mannschaft: team = Id auf dem Server (= meta.fileId), base = Server-Version des lokalen Stands */
-const SYNC={team:null,name:'',role:null,base:0,pending:false,status:'',at:null};
+const SYNC={team:null,name:'',role:null,base:0,pending:false,status:'',at:null,err:''};
 let syncBusy=null, master=null, localTeams=[], ME=null;
 const shareCache=new Map(), shareKeys=new Map();
 const SEC={key:null,salt:null,pw:null};
@@ -211,7 +211,7 @@ const label=()=>DB.settings.mannschaft||SYNC.name||DB.settings.verein||'Mannscha
 async function saveSync(){
   if(DB)await localStore.setSyncState(DB.meta.fileId,SYNC.team?{team:SYNC.team,name:SYNC.name,role:SYNC.role,base:SYNC.base,pending:SYNC.pending}:null);
 }
-function setSync(st){SYNC.status=st;if(st==='ok')SYNC.at=new Date();updateState();}
+function setSync(st,err){SYNC.status=st;SYNC.err=err||'';if(st==='ok')SYNC.at=new Date();updateState();}
 function schedulePush(ms){clearTimeout(schedulePush.t);schedulePush.t=setTimeout(syncNow,ms==null?2000:ms);}
 function cloudMsg(e){
   const m=String(e&&e.message||'');
@@ -230,7 +230,9 @@ async function syncNow(){
     setSync('busy');
     try{
       await saveChain;
-      const rev=await cloud.rev(SYNC.team);
+      /* ohne gültige Anmeldung oder Mitgliedschaft sähe der Server kein Dokument; dann nicht neu anlegen */
+      let rev=(await cloud.user())?await cloud.rev(SYNC.team):null;
+      if(rev==null){if(!await stillMember()){setSync('relogin');return;}rev=await cloud.rev(SYNC.team);}
       if(rev!=null&&rev!==SYNC.base){
         const r=await cloud.pull(SYNC.team);
         if(!SYNC.pending||!keepLocal()){await adopt(r);return;}
@@ -246,10 +248,26 @@ async function syncNow(){
       }
       await publishShares();
       setSync('ok');
-    }catch(e){console.error(e);setSync(navigator.onLine?'error':'offline');}
+    }catch(e){console.error(e);navigator.onLine?setSync('error',cloudMsg(e)):setSync('offline');}
   })();
   try{await syncBusy;}finally{syncBusy=null;}
   if(SYNC.pending&&SYNC.status==='ok')schedulePush();
+}
+/* Die Anmeldung beim Server kann verloren gehen (Browser löscht Website-Daten, Token abgelaufen).
+   Trainer treten dann mit dem bekannten Mannschaftspasswort still neu bei; die Daten hier bleiben unberührt.
+   Mit gültiger Anmeldung, aber ohne Mitgliedschaft (vom Master entfernt) wird nicht automatisch neu beigetreten. */
+async function stillMember(){
+  const u=await cloud.user();
+  if(u&&await cloud.role(SYNC.team))return true;
+  if(u||SYNC.role==='owner'||!SEC.pw)return false;
+  return (await rejoin(SEC.pw))===true;
+}
+/* true bei Erfolg, sonst 'gesperrt' oder false */
+async function rejoin(pw){
+  await cloud.ensureUser();
+  const r=await cloud.joinTeam(SYNC.name,await joinProof(pw,SYNC.name));
+  if(!r||!r.ok||r.team_id!==SYNC.team)return r&&r.reason==='gesperrt'?'gesperrt':false;
+  SYNC.role=r.role;await saveSync();return true;
 }
 function keepLocal(){
   return !confirm('Die Mannschaft wurde auf einem anderen Gerät geändert, während hier auch Änderungen offen sind.\n\nOK: Stand vom anderen Gerät übernehmen (die Änderungen hier gehen verloren).\nAbbrechen: Änderungen von diesem Gerät behalten (überschreibt den anderen Stand).');
@@ -342,9 +360,9 @@ function updateState(){
   s.className='pill'+(saveErr||dirty?' dirty':SEC.key?' lock':'');
   $('#lockBtn').hidden=!SEC.key;
   const y=$('#sync'),st=SYNC.status;y.hidden=!SYNC.team;
-  y.textContent=st==='busy'?'Abgleich …':st==='offline'?(SYNC.pending?'Offline, wird später abgeglichen':'Offline'):st==='error'?'Abgleich fehlgeschlagen':st==='locked'?'Passwort nötig':SYNC.pending?'Wartet auf Abgleich':'Abgeglichen';
-  y.className='pill'+(st==='error'||st==='locked'||st==='offline'?' dirty':'');
-  y.title=SYNC.at?'Zuletzt abgeglichen '+SYNC.at.toLocaleTimeString('de-DE'):'';
+  y.textContent=st==='busy'?'Abgleich …':st==='offline'?(SYNC.pending?'Offline, wird später abgeglichen':'Offline'):st==='error'?'Abgleich fehlgeschlagen':st==='locked'?'Passwort nötig':st==='relogin'?'Neu verbinden nötig':SYNC.pending?'Wartet auf Abgleich':'Abgeglichen';
+  y.className='pill'+(st==='error'||st==='locked'||st==='relogin'||st==='offline'?' dirty':'');
+  y.title=st==='error'&&SYNC.err?SYNC.err:SYNC.at?'Zuletzt abgeglichen '+SYNC.at.toLocaleTimeString('de-DE'):'';
 }
 function downloadBlob(content,name,type){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;
@@ -868,7 +886,9 @@ function renderOnline(){
   if(SYNC.team){
     h+=`<p><span class="chip c1">verbunden</span> „${esc(SYNC.name)}“ als ${SYNC.role==='owner'?'Master':'Trainer/in'}.${SYNC.at?' Zuletzt abgeglichen um '+SYNC.at.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+'.':''}</p>
       <p class="hint">Änderungen werden automatisch mit allen verbundenen Geräten abgeglichen. Offline Erfasstes wird übertragen, sobald wieder Internet da ist.</p>
-      <div class="row"><button class="btn" data-act="syncNow">Jetzt abgleichen</button><button class="btn ghost" data-act="disconnect">Verbindung trennen</button></div>`;
+      ${SYNC.status==='relogin'?`<p class="sync-warn"><b>Dieses Gerät ist beim Server nicht mehr angemeldet.</b> ${SYNC.role==='owner'?'Bitte unten unter „Master-Anmeldung“ neu anmelden.':'Mit dem Mannschaftspasswort neu verbinden; die Daten und offenen Änderungen auf diesem Gerät bleiben erhalten.'}</p>`:''}
+      ${SYNC.status==='error'&&SYNC.err?`<p class="sync-warn"><b>Abgleich fehlgeschlagen.</b> ${esc(SYNC.err)}</p>`:''}
+      <div class="row">${SYNC.status==='relogin'&&SYNC.role!=='owner'?'<button class="btn primary" data-act="rejoin">Neu verbinden</button>':''}<button class="btn" data-act="syncNow">Jetzt abgleichen</button><button class="btn ghost" data-act="disconnect">Verbindung trennen</button></div>`;
     if(SYNC.role==='owner')h+=`<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Mannschaft umbenennen</summary>
       <div class="row"><input id="renameName" value="${esc(SYNC.name)}" placeholder="Neuer Mannschaftsname" autocomplete="off" aria-label="Neuer Mannschaftsname"><button class="btn" data-act="renameTeam">Umbenennen</button></div>
       <p class="hint">Verbundene Geräte bleiben verbunden. Neue Geräte verbinden sich danach mit dem neuen Namen und dem bisherigen Passwort.</p></details>`;
@@ -1576,13 +1596,21 @@ const ACT={
     try{await cloud.renameTeam(SYNC.team,n,await joinProof(SEC.pw,n));
       SYNC.name=n;await saveSync();render();toast('Die Mannschaft heißt jetzt „'+n+'“.');}
     catch(e){console.error(e);toast(e.code==='23505'?'Diesen Mannschaftsnamen gibt es schon.':e.code==='42501'?'Nur der Master darf die Mannschaft umbenennen.':cloudMsg(e));}},
-  syncNow:async()=>{await syncNow();render();toast(SYNC.status==='ok'?'Abgeglichen.':'Abgleich gerade nicht möglich.');},
+  syncNow:async()=>{await syncNow();render();
+    toast(SYNC.status==='ok'?'Abgeglichen.':SYNC.status==='relogin'?'Dieses Gerät muss neu verbunden werden.':SYNC.status==='error'&&SYNC.err?SYNC.err:'Abgleich gerade nicht möglich.');},
+  rejoin:async()=>{
+    if(!navigator.onLine){toast('Zum Verbinden wird eine Internetverbindung gebraucht.');return;}
+    const pw=prompt('Mannschaftspasswort für „'+SYNC.name+'“:');if(!pw)return;
+    try{const ok=await rejoin(pw);
+      if(ok!==true){toast(ok==='gesperrt'?'Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.':'Passwort falsch. Wurde die Mannschaft umbenannt, bitte Verbindung trennen und mit dem neuen Namen verbinden.');return;}
+      await syncNow();render();toast(SYNC.status==='ok'?'Wieder verbunden und abgeglichen.':'Wieder verbunden.');}
+    catch(e){console.error(e);toast(cloudMsg(e));}},
   disconnect:async()=>{if(!confirm('Abgleich auf diesem Gerät beenden? Die Daten bleiben hier erhalten, Änderungen werden aber nicht mehr übertragen.'))return;
     Object.assign(SYNC,{team:null,name:'',role:null,base:0,pending:false,status:''});await saveSync();updateState();render();},
   mLogin:async()=>{const m=$('#mEmail').value.trim(),p=$('#mPw').value;
     if(!m||!p){toast('Bitte E-Mail-Adresse und Passwort eingeben.');return;}
     ui.mEmail=m;
-    try{await cloud.signInPassword(m,p);await refreshAccount();render();toast(master?'Als Master angemeldet.':'Angemeldet, dieses Konto ist aber kein Master.');}
+    try{await cloud.signInPassword(m,p);await refreshAccount();render();if(SYNC.team)schedulePush(0);toast(master?'Als Master angemeldet.':'Angemeldet, dieses Konto ist aber kein Master.');}
     catch(e){console.error(e);toast(/Invalid login/i.test(e.message)?'E-Mail-Adresse oder Passwort falsch.':cloudMsg(e));}},
   signOut:async()=>{if(SYNC.team&&!confirm('Nach dem Abmelden wird der Abgleich auf diesem Gerät beendet. Fortfahren?'))return;
     try{await cloud.signOut();}catch(e){}master=null;
