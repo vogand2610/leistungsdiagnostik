@@ -744,6 +744,8 @@ function meBlocks(){
   let left=D-warm-cool,more=true;const blocks=[];
   while(more){more=false;
     for(const b of pat){const l=q[b],m=exMin(b);if(l&&l.length&&m<=left){blocks.push({b,e:l.shift(),min:m});left-=m;more=true;}}}
+  const skip=swapSet('me'),taken=new Set(blocks.map(x=>x.e.nr));
+  blocks.forEach(x=>{if(!skip.has(String(x.e.nr)))return;const n=(q[x.b]||[]).find(e=>!taken.has(e.nr)&&!skip.has(String(e.nr)));if(n){taken.add(n.nr);x.e=n;}});
   return {warm,cool,blocks,sum:D-left};
 }
 /* Ausdauer in den Schwerpunkt-Einheiten (z. B. fürs Home-Workout abschaltbar), gespeichert im Gerät */
@@ -794,7 +796,7 @@ function mePlan(){
   </div>
   ${r.blocks.length?`
   <div class="panel" style="margin-bottom:14px"><b>Aufwärmen, ${r.warm} min:</b> lockeres Einlaufen oder Hampelmänner, Armkreisen, Ausfallschritte, Skippings, ein paar kurze Antritte.</div>
-  <div class="exlist">${r.blocks.map((x,i)=>exCard(x.e,`<span>Zeit <b>≈ ${x.min} min</b></span><span>Bereich <b>${esc(x.b)}</b></span>`)).join('')}</div>
+  <div class="exlist">${r.blocks.map((x,i)=>exCard(x.e,`<span>Zeit <b>≈ ${x.min} min</b></span><span>Bereich <b>${esc(x.b)}</b></span>`,'me')).join('')}</div>
   <div class="panel" style="margin-top:14px"><b>Cool-down, ${r.cool} min:</b> locker auslaufen oder gehen, dann die beanspruchten Muskeln ruhig dehnen.</div>`
   :'<div class="panel empty">Für diese Auswahl gibt es keine passenden Übungen. Anderen Ort wählen oder mehr Material anhaken.</div>'}
   ${PLAN_HINTS}`;
@@ -1027,7 +1029,7 @@ function mediaHtml(e){
   return gal+vid;
 }
 function cover(e){const b=(e.bilder||[])[0];return b?`<button class="cover" data-act="showImg" data-nr="${e.nr}" data-i="0" aria-label="Bild vergrößern"><img src="${esc(b)}" alt=""></button>`:'';}
-function exCard(e,extra){
+function exCard(e,extra,sw){
   return `<article class="ex">
     ${cover(e)}
     <h3><span>${esc(e.name)}</span><small>Nr. ${e.nr}</small></h3>
@@ -1036,8 +1038,25 @@ function exCard(e,extra){
     <div class="facts"><span>Umfang <b>${esc(e.umfang||'–')}</b></span>${extra||''}<span>Material <b>${esc(e.material||'–')}</b></span></div>
     ${e.tipp?`<div class="tipp">${esc(e.tipp)}</div>`:''}
     ${mediaHtml(e)}
+    ${sw?`<div class="row" style="margin-top:8px">${swapBtn(sw,e.nr)}</div>`:''}
   </article>`;
 }
+/* Einzelne Übungen austauschen: getauschte Nummern je Plan (Schlüssel k) werden an derselben Stelle
+   durch die nächste passende, noch nicht verwendete Übung ersetzt. „Andere Übungen“ setzt das zurück. */
+function swapSet(k){
+  if(!ui.swap)ui.swap={};
+  if(!ui.swap[k]){let a=[];if(k==='me')try{a=JSON.parse(localStorage.getItem('ld-me-swap')||'[]');}catch(e){}ui.swap[k]=new Set(Array.isArray(a)?a.map(String):[]);}
+  return ui.swap[k];
+}
+function swapSave(k){if(k==='me')try{localStorage.setItem('ld-me-swap',JSON.stringify([...swapSet(k)]));}catch(e){}}
+function swapClear(k){swapSet(k).clear();swapSave(k);}
+function swapIn(list,cands,skip,taken){
+  if(!skip.size)return list;
+  taken=taken||new Set(list.map(e=>e.nr));
+  const rest=cands.filter(e=>!taken.has(e.nr)&&!skip.has(String(e.nr)));
+  return list.map(e=>{if(!skip.has(String(e.nr)))return e;const n=rest.shift();if(!n)return e;taken.add(n.nr);return n;});
+}
+const swapBtn=(k,nr)=>`<button class="btn ghost small no-print" data-act="swapEx" data-k="${esc(k)}" data-nr="${nr}" title="Nur diese Übung durch eine andere aus demselben Bereich ersetzen">Übung austauschen</button>`;
 function partnerChk(chg,on){return `<label class="field">Partnerübungen<span class="chk"><input type="checkbox" data-chg="${chg}" data-k="partner"${on!==false?' checked':''}>einbeziehen</span></label>`;}
 function halleSelect(scope,val){
   const hs=DB.settings.hallen||[];
@@ -1065,7 +1084,7 @@ function renderPlan(){
   if(!DB.players.length)return emptyState();
   const list=DB.players.slice().sort(byName);
   const p=pById(ui.pid)||list[0];ui.pid=p.id;
-  const o=ui.tr,{pri,autoAk,ak,secs}=planSections(p,o);
+  const o=ui.tr,{pri,autoAk,ak,secs}=planSections(p,Object.assign({},o,{skip:swapSet('tr|'+p.id)}));
   const testOpts=sel=>opt('auto','automatisch',sel)+TESTS.map(t=>opt(t.name,t.name,sel)).join('');
   return `
   <div class="pick">${playerPicker(list,p)}<span style="flex:1"></span>
@@ -1090,7 +1109,7 @@ function renderPlan(){
   <p class="hint no-print">${o.halle&&halleById(o.halle)?'Material: „'+esc(halleById(o.halle).name)+'“, Übungen mit fehlendem Material sind ausgeblendet. ':''}Vorgeschlagen werden nur Übungen bis zur ${ak}. „Alle passenden“: bis C-Jugend Hometraining zuerst, ab B-Jugend Fitnessstudio zuerst. Variante ${o.variante}.</p>
   ${secs.map(s=>{const r=s.r;return `
     <div class="section-h"><h2>${esc(s.title)}</h2><span class="hint">${r.total} passende Übungen in der Bibliothek</span></div>
-    ${r.list.length?`<div class="exlist">${r.list.map(e=>exCard(e)).join('')}</div>`:'<div class="panel empty">Keine passende Übung. Filter lockern oder in der Übungsbibliothek ergänzen.</div>'}`;}).join('')}
+    ${r.list.length?`<div class="exlist">${r.list.map(e=>exCard(e,'','tr|'+p.id)).join('')}</div>`:'<div class="panel empty">Keine passende Übung. Filter lockern oder in der Übungsbibliothek ergänzen.</div>'}`;}).join('')}
   ${PLAN_HINTS}`;
 }
 const PLAN_AUTO={s1:'auto',s2:'auto',extra:'',halle:'',niveau:'alle',ort:'alle',variante:1,ak:'auto'};
@@ -1107,7 +1126,10 @@ function planSections(p,o){
   if(s2&&s2!==s1)secs.push({title:'Schwerpunkt 2: '+s2,b:s2,n:4});
   secs.push({title:'Immer dabei: '+RUMPF,b:RUMPF,n:3});
   if(o.extra&&o.extra!==s1&&o.extra!==s2&&o.extra!==RUMPF&&allBereiche().includes(o.extra))secs.push({title:'Zusatz: '+o.extra,b:o.extra,n:3});
-  secs.forEach(s=>{s.r=pickEx(s.b,Object.assign({},base,{n:s.n}));});
+  secs.forEach(s=>{
+    if(!o.skip||!o.skip.size){s.r=pickEx(s.b,Object.assign({},base,{n:s.n}));return;}
+    const all=pickEx(s.b,Object.assign({},base,{n:999}));
+    s.r={list:swapIn(all.list.slice(0,s.n),all.list,o.skip),total:all.total};});
   return {pri,autoAk,ak,secs};
 }
 const PLAN_HINTS=`<div class="section-h"><h2>Allgemeine Hinweise</h2></div>
@@ -1143,10 +1165,10 @@ function renderTeamProg(){
   const P=i=>ranked[i]?ranked[i].t.name:null;
   const plan=integ?[[P(0),2,'Station'],[P(1),1,'Station'],[P(2),1,'Station'],[RUMPF,1,'Station']]
                   :[[P(0),3,'A'],[P(1),2,'B'],[P(2),2,'C'],[RUMPF,3,'D']];
-  const used=new Set(),blocks=[];let st=0;
+  const used=new Set(),blocks=[],tpKey='tp|'+base.seed;let st=0;
   plan.forEach(([b,n,label])=>{if(!b)return;
-    const r=pickEx(b,Object.assign({},base,{n:n+6}));
-    r.list.filter(e=>!used.has(e.nr)).slice(0,n).forEach(e=>{used.add(e.nr);st++;
+    const r=pickEx(b,Object.assign({},base,{n:n+20})),cands=r.list.filter(e=>!used.has(e.nr));
+    swapIn(cands.slice(0,n),cands,swapSet(tpKey),new Set([...used,...cands.slice(0,n).map(e=>e.nr)])).forEach(e=>{used.add(e.nr);st++;
       blocks.push({label:integ?'Station '+st:label,sub:b,e,
         umfang:integ?'40 s Belastung, 20 s Wechsel, 2 Runden':e.umfang,
         pause:integ?'20 s Wechsel':b===RUMPF?'30 s':'60–90 s zwischen den Sätzen',
@@ -1180,7 +1202,8 @@ function renderTeamProg(){
         <p class="hint">Umfang: <b>${esc(b.umfang)}</b>. Pause: ${esc(b.pause)}. Material: ${esc(b.e.material||'–')}. Ort: ${esc(b.e.ort)}.</p>
         ${b.e.tipp?`<div class="tipp" style="font-size:14px;border-left:4px solid #FFCE00;padding-left:10px">${esc(b.e.tipp)}</div>`:''}
         ${(b.e.bilder||[]).length?`<div class="gal" style="margin-top:6px">${b.e.bilder.map((x,i)=>`<button data-act="showImg" data-nr="${b.e.nr}" data-i="${i}" aria-label="Bild vergrößern"><img src="${esc(x)}" alt=""></button>`).join('')}</div>`:''}
-        ${(b.e.videos||[]).length?`<div style="margin-top:6px">${mediaHtml({nr:b.e.nr,videos:b.e.videos})}</div>`:''}</div>
+        ${(b.e.videos||[]).length?`<div style="margin-top:6px">${mediaHtml({nr:b.e.nr,videos:b.e.videos})}</div>`:''}
+        <div style="margin-top:6px">${swapBtn(tpKey,b.e.nr)}</div></div>
       <div class="tm">${b.min}′</div></div>`).join('')}
     <div class="blk"><div class="bl">${ende.label}</div><div><h4>${ende.h}</h4><p>${ende.p}</p></div><div class="tm">${ende.min}′</div></div>
   </div>
@@ -1476,7 +1499,7 @@ const ACT={
   ttClear:()=>{if(confirm('Alle noch nicht übernommenen Eingaben verwerfen?')){ui.tt.vals={};render();}},
   ttApply:()=>applyTesttag(),
   trSub:a=>{ui.tr.sub=a.dataset.v;render();},
-  reroll:()=>{ui.tr.variante=ui.tr.variante%9+1;render();},
+  reroll:()=>{ui.tr.variante=ui.tr.variante%9+1;swapClear('tr|'+ui.pid);render();},
   tpReroll:()=>{ui.tp.variante=ui.tp.variante%9+1;render();},
   libOpen:a=>{const n=+a.dataset.v;ui.lib.open=ui.lib.open===n?null:n;render();},
   addEx:a=>{const toStd=a&&a.dataset.v==='std'&&libMode()&&master&&!STD.fallback;
@@ -1660,7 +1683,9 @@ const ACT={
     delete p.code;changed();ACT.closeMedia();render();},
   meStart:()=>showCodeForm(),
   meDauer:a=>{ui.me.dauer=+a.dataset.v;render();},
-  meReroll:()=>{ui.me.variante=ui.me.variante%9+1;render();},
+  swapEx:a=>{const k=a.dataset.k,nr=String(a.dataset.nr),sk=swapSet(k);sk.add(nr);swapSave(k);render();
+    if(document.querySelector(`[data-act="swapEx"][data-nr="${nr}"]`)){sk.delete(nr);swapSave(k);render();toast('Keine weitere passende Übung für diese Stelle.');}},
+  meReroll:()=>{ui.me.variante=ui.me.variante%9+1;swapClear('me');render();},
   meMatOpen:()=>{ui.me.matOpen=!ui.me.matOpen;render();},
   meMatAll:a=>{const f=meFehlt();f.clear();if(a.dataset.v==='0')meMats().forEach(x=>f.add(x.m));meSaveFehlt();render();},
   meDelPhoto:()=>{if(!ME||!confirm('Foto entfernen?'))return;DB.players[0].foto='';meSubmit();},
