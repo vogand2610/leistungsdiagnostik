@@ -2,6 +2,7 @@ import uebungenStart from './data/uebungen.json';
 import {localStore} from './store.js';
 import {readLegacyHtml} from './legacy.js';
 import {cloud,cloudConfigured} from './cloud.js';
+import qrcode from 'qrcode-generator';
 
 const TESTS=[
   {key:'sprung', name:'Standweitsprung', short:'Sprung', unit:'cm', dir:1, w:.20, area:'Sprungkraft'},
@@ -172,6 +173,26 @@ async function joinProof(pw,name){
   const base=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']);
   return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode('ld-join-v1:'+String(name).trim().toLowerCase()),iterations:250000,hash:'SHA-256'},base,256));
 }
+/* QR-Code für den Zugangslink: als SVG im Dialog und als Zugangskarte (PNG) zum Speichern, Teilen und Drucken */
+function qrOf(text){const q=qrcode(0,'M');q.addData(text);q.make();return q;}
+function qrSvg(text){const q=qrOf(text),n=q.getModuleCount();let d='';
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(q.isDark(y,x))d+=`M${x} ${y}h1v1h-1z`;
+  return `<svg class="qr" viewBox="-4 -4 ${n+8} ${n+8}" role="img" aria-label="QR-Code mit dem Zugangslink"><rect x="-4" y="-4" width="${n+8}" height="${n+8}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;}
+function accessCard(p,link){
+  const q=qrOf(link),n=q.getModuleCount(),W=600,cell=Math.floor(420/(n+8)),qs=cell*(n+8),H=qs+330;
+  const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,W,H);g.fillStyle='#111';g.textAlign='center';
+  g.font='600 22px Barlow, sans-serif';g.fillText([DB.settings.verein,DB.settings.mannschaft].filter(Boolean).join(' · ')||'Leistungsdiagnostik',W/2,48);
+  g.font='700 36px "Barlow Condensed", sans-serif';g.fillText(p.name,W/2,94);
+  const x0=(W-qs)/2,y0=120;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(q.isDark(y,x))g.fillRect(x0+(x+4)*cell,y0+(y+4)*cell,cell,cell);
+  g.font='500 20px Barlow, sans-serif';g.fillText('QR-Code scannen oder in der App „Ich bin Spielerin“ wählen',W/2,y0+qs+40);
+  g.fillText('und diesen Code eingeben:',W/2,y0+qs+68);
+  g.font='800 44px "Barlow Condensed", sans-serif';g.fillText(p.code,W/2,y0+qs+124);
+  g.font='500 16px Barlow, sans-serif';g.fillStyle='#666';g.fillText('Nur für '+p.name+'. Bitte nicht weitergeben.',W/2,y0+qs+170);
+  return new Promise(r=>c.toBlob(r,'image/png'));
+}
+const cardName=p=>'Zugang '+p.name.replace(/[^\p{L}\p{N} ,-]/gu,'').replace(/,\s*/g,' ').trim()+'.png';
 /* Zugangscodes für Spielerinnen: 10 Zeichen aus 32 (50 Bit), ohne verwechselbare Zeichen */
 const CODE_ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newCode(){const s=[...crypto.getRandomValues(new Uint8Array(10))].map(x=>CODE_ABC[x&31]).join('');return s.slice(0,5)+'-'+s.slice(5);}
@@ -1675,8 +1696,16 @@ const ACT={
       <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" data-chg="codeOhneWerte" data-id="${p.id}"${p.codeOhneWerte?' checked':''}> Testwerte und DHB-Vergleich ausblenden</label>
       <div class="code" id="codeTxt">${esc(p.code)}</div>
       <div class="codebox"><code id="codeLink">${esc(link)}</code><button class="btn small" data-act="copyTxt" data-v="codeLink">Link kopieren</button></div>
+      <div class="qrwrap">${qrSvg(link)}<div><p class="hint" style="margin-top:0">Mit der Handykamera scannen: öffnet direkt den Zugang.</p>
+        <div class="row"><button class="btn small" data-act="codeCard" data-v="${p.id}">Zugangskarte speichern</button>${navigator.canShare?`<button class="btn small" data-act="codeShare" data-v="${p.id}">Teilen</button>`:''}</div></div></div>
       <p class="hint">${SYNC.team?'Der Zugang ist nach dem nächsten Abgleich aktiv.':'Noch nicht aktiv: Die Mannschaft ist nicht online.'} Den Code nur an die Spielerin bzw. ihre Eltern weitergeben.</p>
       <div class="row"><button class="btn small" data-act="codeRenew" data-v="${p.id}">Neuer Code</button><button class="btn ghost small danger" data-act="codeDel" data-v="${p.id}">Zugang entfernen</button></div></div>`);},
+  codeCard:async a=>{const p=pById(a.dataset.v);if(!p||!p.code)return;
+    const b=await accessCard(p,location.origin+location.pathname+'#s='+normCode(p.code)),u=URL.createObjectURL(b),l=document.createElement('a');
+    l.href=u;l.download=cardName(p);document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);},
+  codeShare:async a=>{const p=pById(a.dataset.v);if(!p||!p.code)return;
+    const f=new File([await accessCard(p,location.origin+location.pathname+'#s='+normCode(p.code))],cardName(p),{type:'image/png'});
+    try{if(navigator.canShare({files:[f]}))await navigator.share({files:[f],title:'Zugang '+p.name});else ACT.codeCard(a);}catch(e){if(e.name!=='AbortError')ACT.codeCard(a);}},
   codeRenew:a=>{const p=pById(a.dataset.v);if(!p||!confirm('Neuen Code erzeugen? Der bisherige Code funktioniert dann nicht mehr.'))return;
     p.code=newCode();changed();render();ACT.codeShow(a);},
   codeDel:a=>{const p=pById(a.dataset.v);if(!p||!confirm('Zugang für '+p.name+' entfernen?'))return;

@@ -16,7 +16,8 @@
     "@fontsource/barlow": "5.3.0",
     "@fontsource/barlow-condensed": "5.3.0",
     "@supabase/supabase-js": "2.118.0",
-    "idb-keyval": "6.3.0"
+    "idb-keyval": "6.3.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@vite-pwa/assets-generator": "2.0.0",
