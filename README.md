@@ -6,7 +6,7 @@ Leistungsdiagnostik für Handball-Mannschaften als installierbare Web-App. Läuf
 
 - **Master**: meldet sich mit E-Mail-Adresse und Passwort an und ist der Einzige, der Mannschaften online anlegen darf.
 - **Trainer/in**: verbindet sich ohne Konto mit Mannschaftsname und Passwort und kann danach alles bearbeiten.
-- **Spielerin**: öffnet mit ihrem Zugangscode (oder dem Link `…/#s=CODE`) nur ihre eigenen Werte, ohne Notizen und Bemerkungen. Sie kann
+- **Spielerin**: öffnet mit ihrem Zugangscode (oder dem Link `…/#s=CODE`) nur ihre eigenen Werte, ohne Notizen und Bemerkungen. Im Code-Dialog („Code zeigen“) lässt sich je Spielerin **„Testwerte und DHB-Vergleich ausblenden“** einschalten: Dann enthält ihr Auszug keine Messungen, sie sieht nur Profil, Angaben und Trainingspläne. Sie kann
   - ihren **Geburtstag** und ihr **Foto** ändern. Die Änderung übernimmt ein Gerät des Trainerteams beim nächsten Abgleich automatisch (Jahrgang folgt dem Geburtsjahr).
   - eigene **Trainingspläne mit 15, 30, 45 oder 60 Minuten** erstellen, inklusive Aufwärmen und Cool-down, wahlweise nur für Zuhause, Halle/Platz oder Fitnessstudio, und mit „Andere Übungen“ neu mischen. Als Schwerpunkt gelten automatisch ihre Förderschwerpunkte; sie kann aber auch jeden anderen Bereich wählen (z. B. Schlagwurf oder Rumpf & Prävention). Die Übungen stammen aus einer Auswahl von bis zu 15 je Bereich, passend zu ihrer Altersklasse.
 

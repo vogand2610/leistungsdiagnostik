@@ -304,8 +304,8 @@ function sharePayload(p){
   });
   return {v:2,settings:{verein:s.verein,mannschaft:s.mannschaft,logoVerein:s.logoVerein,logoTeam:s.logoTeam,theme:s.theme},
     player:{id:p.id,name:p.name,jahrgang:p.jahrgang,geb:p.geb,position:p.position,foto:p.foto,edited:p.edited||''},
-    messungen:mOf(p.id).map(m=>({id:m.id,pid:p.id,monat:m.monat,name:m.name,w:m.w})),
-    fokus,pools,
+    messungen:p.codeOhneWerte?[]:mOf(p.id).map(m=>({id:m.id,pid:p.id,monat:m.monat,name:m.name,w:m.w})),
+    ohneWerte:!!p.codeOhneWerte,fokus,pools,
     uebungen:exs.map(e=>Object.assign({},e,{videos:(e.videos||[]).filter(v=>v.typ==='link')}))};
 }
 /* Aenderungen von Spielerinnen (Geburtstag, Foto) übernehmen; verschlüsselt mit ihrem Code */
@@ -640,6 +640,7 @@ function renderProfil(){
   const logo=DB.settings.logoTeam||DB.settings.logoVerein;
   if(ui.cmp==='p:'+p.id)ui.cmp='';
   const ro=!!ME,cmp=ro?null:cmpData(p);
+  if(ro&&ME.ohneWerte)return meOhneWerte(p,logo);
   return `
   ${ro?`<div class="pick"><span style="flex:1"></span><button class="btn ghost no-print" data-act="print">Drucken</button><button class="btn ghost no-print" data-act="meLogout">Abmelden</button></div>${meInstall()}`:`<div class="pick">${playerPicker(list,p)}
     <label class="field no-print" style="flex-direction:row;align-items:center;gap:8px;margin-left:8px">Vergleichen mit
@@ -685,6 +686,17 @@ function renderProfil(){
   </tbody></table>`:'<div class="empty">Noch keine Messung. Werte kommen am schnellsten über den Testtag.</div>'}
   </div>${ro?mePlan():''}`;
 }
+/* Spielerin mit Code ohne Testwerte: kein Score, keine Messungen, kein DHB-Vergleich */
+function meOhneWerte(p,logo){
+  const ag=age(p.geb);
+  return `<div class="pick"><span style="flex:1"></span><button class="btn ghost no-print" data-act="print">Drucken</button><button class="btn ghost no-print" data-act="meLogout">Abmelden</button></div>${meInstall()}
+  <div class="panel"><div class="row" style="align-items:center;gap:16px">
+    <label class="avatar-up${p.foto?'':' none'}" title="Foto ${p.foto?'ändern':'hinzufügen'}">${avatar(p,'avatar')}<span>${p.foto?'Ändern':'+ Foto'}</span><input type="file" accept="image/*" hidden data-chg="mePhoto" data-id="${p.id}"></label>
+    <div style="flex:1"><h2 style="margin:0">${esc(p.name)}</h2>
+      <div class="muted">${[p.jahrgang?'Jahrgang '+p.jahrgang:'',ageClass(p.jahrgang),ag!=null?ag+' Jahre':'',p.position].filter(Boolean).map(esc).join(', ')}</div></div>
+    ${logo?`<img src="${esc(logo)}" alt="" style="height:56px">`:''}</div></div>
+  ${meData(p)}${mePlan()}`;
+}
 function msReadonly(p,ms){
   if(!ms.length)return '<div class="empty">Noch keine Messung.</div>';
   return `<table class="ms"><thead><tr><th>Monat</th><th>Bezeichnung</th>${TESTS.map(t=>`<th>${t.short} (${t.unit})</th>`).join('')}</tr></thead><tbody>
@@ -702,11 +714,11 @@ function meInstall(){
   const codeBox=`<p style="margin-bottom:4px">Danach in der App auf <b>„Ich bin Spielerin“</b> tippen und diesen Code einfügen:</p>
     <div class="codebox"><code id="meCodeTxt">${esc(code)}</code><button class="btn small" data-act="copyTxt" data-v="meCodeTxt">Code kopieren</button></div>`;
   let body;
-  if(installPrompt)body=`<p>Mit einem Tipp hast du deine Werte und Trainingspläne als App auf dem Startbildschirm, auch ohne Internet.</p>
+  if(installPrompt)body=`<p>Mit einem Tipp hast du ${ME.ohneWerte?'deine':'deine Werte und'} Trainingspläne als App auf dem Startbildschirm, auch ohne Internet.</p>
     <div class="row"><button class="btn primary" data-act="install">App installieren</button></div>`;
-  else if(IS_IOS)body=`<p>So hast du deine Werte und Trainingspläne als App auf dem Startbildschirm, auch ohne Internet:</p>
+  else if(IS_IOS)body=`<p>So hast du ${ME.ohneWerte?'deine':'deine Werte und'} Trainingspläne als App auf dem Startbildschirm, auch ohne Internet:</p>
     <ol class="steps"><li>Diese Seite in <b>Safari</b> öffnen.</li><li>Unten bzw. oben auf das <b>Teilen-Symbol</b> tippen (Quadrat mit Pfeil nach oben).</li><li><b>„Zum Home-Bildschirm“</b> wählen, dann „Hinzufügen“.</li></ol>${codeBox}`;
-  else body=`<p>So hast du deine Werte und Trainingspläne als App auf dem Startbildschirm, auch ohne Internet:</p>
+  else body=`<p>So hast du ${ME.ohneWerte?'deine':'deine Werte und'} Trainingspläne als App auf dem Startbildschirm, auch ohne Internet:</p>
     <ol class="steps"><li>Diese Seite in <b>Chrome</b> öffnen.</li><li>Menü <b>⋮</b> oben rechts, dann <b>„App installieren“</b> bzw. „Zum Startbildschirm hinzufügen“.</li></ol>
     <p class="hint">Falls die App danach nach einem Code fragt: <b>${esc(code)}</b></p>`;
   return `<div class="panel no-print" id="meInstall" style="margin-bottom:18px"><h3>Als App installieren</h3>${body}
@@ -762,7 +774,7 @@ function mePlan(){
   return `<div class="section-h"><h2>Mein Trainingsplan</h2><span class="hint">${r.blocks.length?'≈ '+r.sum+' Minuten':''}</span></div>
   <div class="opts no-print">
     <div class="field">Dauer<div class="toggle" role="group" aria-label="Dauer">${DAUERN.map(d=>`<button data-act="meDauer" data-v="${d}" aria-pressed="${o.dauer===d}">${d} min</button>`).join('')}</div></div>
-    <label class="field">Schwerpunkt<select data-chg="meFokus">${opt('auto','meine Förderschwerpunkte'+((ME.fokus||[]).length?' ('+ME.fokus.join(', ')+')':''),o.fokus)}${Object.keys(ME.pools||{}).filter(b=>ME.pools[b].length).map(b=>opt(b,b,o.fokus)).join('')}</select></label>
+    <label class="field">Schwerpunkt<select data-chg="meFokus">${opt('auto',(ME.ohneWerte?'vom Trainerteam':'meine Förderschwerpunkte')+((ME.fokus||[]).length?' ('+ME.fokus.join(', ')+')':''),o.fokus)}${Object.keys(ME.pools||{}).filter(b=>ME.pools[b].length).map(b=>opt(b,b,o.fokus)).join('')}</select></label>
     <label class="field">Ort<select data-chg="meOrt">${opt('alle','alle',o.ort)}${ORTE.map(n=>opt(n,'nur '+n,o.ort)).join('')}</select></label>
     ${meMatField()}${partnerChk('mePartner',o.partner)}
     <div class="field">Übungen<button class="btn" data-act="meReroll">Andere Übungen</button></div>
@@ -867,11 +879,11 @@ function renderKader(){
     <td><input value="${esc(p.position)}" data-chg="pField" data-id="${p.id}" data-f="position" aria-label="Position"></td>
     <td><input value="${esc(p.notiz)}" data-chg="pField" data-id="${p.id}" data-f="notiz" aria-label="Notiz"></td>
     <td class="muted" style="white-space:nowrap">${mOf(p.id).length} <button class="btn ghost small" data-act="open" data-v="${p.id}">Profil</button></td>
-    <td style="white-space:nowrap">${p.code?`<button class="btn ghost small" data-act="codeShow" data-v="${p.id}">Code zeigen</button>`:`<button class="btn small" data-act="codeNew" data-v="${p.id}">Code erzeugen</button>`}</td>
+    <td style="white-space:nowrap">${p.code?`<button class="btn ghost small" data-act="codeShow" data-v="${p.id}">Code zeigen</button>${p.codeOhneWerte?' <span class="hint" title="Spielerin sieht keine Testwerte und keinen DHB-Vergleich">ohne Werte</span>':''}`:`<button class="btn small" data-act="codeNew" data-v="${p.id}">Code erzeugen</button>`}</td>
     <td style="white-space:nowrap">${p.foto?`<button class="btn ghost small" data-act="delPhoto" data-v="${p.id}">Foto entfernen</button>`:''}<button class="btn ghost small danger" data-act="delP" data-v="${p.id}">Löschen</button></td>
   </tr>`).join('')}</tbody></table></div>`:''}
   <p class="hint">Fotos werden beim Einfügen auf 240 × 240 Pixel verkleinert, damit die Datei klein bleibt.</p>
-  <p class="hint">Zugang: Mit ihrem Code sieht eine Spielerin nur ihre eigenen Werte und ihren Trainingsplan, ohne Notizen und Bemerkungen.${SYNC.team?'':' Die Codes funktionieren, sobald die Mannschaft online ist (Daten → Online-Mannschaft).'}</p>`;
+  <p class="hint">Zugang: Mit ihrem Code sieht eine Spielerin nur ihre eigenen Werte und ihren Trainingsplan, ohne Notizen und Bemerkungen. Unter „Code zeigen“ lassen sich Testwerte und DHB-Vergleich für sie ausblenden.${SYNC.team?'':' Die Codes funktionieren, sobald die Mannschaft online ist (Daten → Online-Mannschaft).'}</p>`;
 }
 
 /* Daten */
@@ -1623,7 +1635,8 @@ const ACT={
   codeShow:a=>{const p=pById(a.dataset.v);if(!p||!p.code)return;
     const link=location.origin+location.pathname+'#s='+normCode(p.code);
     openMedia('Zugang für '+p.name,`<div class="panel" style="margin:0 10px 10px;max-width:520px">
-      <p>Mit diesem Code sieht die Spielerin ihre eigenen Werte und ihren Trainingsplan.</p>
+      <p>${p.codeOhneWerte?'Mit diesem Code sieht die Spielerin nur ihren Trainingsplan und ihre Angaben, keine Testwerte und keinen DHB-Vergleich.':'Mit diesem Code sieht die Spielerin ihre eigenen Werte und ihren Trainingsplan.'}</p>
+      <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" data-chg="codeOhneWerte" data-id="${p.id}"${p.codeOhneWerte?' checked':''}> Testwerte und DHB-Vergleich ausblenden</label>
       <div class="code" id="codeTxt">${esc(p.code)}</div>
       <div class="codebox"><code id="codeLink">${esc(link)}</code><button class="btn small" data-act="copyTxt" data-v="codeLink">Link kopieren</button></div>
       <p class="hint">${SYNC.team?'Der Zugang ist nach dem nächsten Abgleich aktiv.':'Noch nicht aktiv: Die Mannschaft ist nicht online.'} Den Code nur an die Spielerin bzw. ihre Eltern weitergeben.</p>
@@ -1650,6 +1663,8 @@ function newHalle(scope){const n=prompt('Name der Halle oder des Materialprofils
 function toggleJg(set,v){if(!v){set.clear();return;}const n=+v;set.has(n)?set.delete(n):set.add(n);}
 const CHG={
   pickPlayer:el=>{ui.pid=el.value;render();},
+  codeOhneWerte:el=>{const p=pById(el.dataset.id);if(!p)return;if(el.checked)p.codeOhneWerte=true;else delete p.codeOhneWerte;
+    changed();render();ACT.codeShow({dataset:{v:p.id}});},
   mField:el=>{const m=DB.messungen.find(x=>x.id===el.dataset.id);if(!m)return;
     if(el.dataset.f==='monat'&&!el.value){el.value=m.monat;return;}
     m[el.dataset.f]=el.value;changed();if(el.dataset.f==='monat')render();},
