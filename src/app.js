@@ -305,7 +305,7 @@ function sharePayload(p){
   return {v:2,settings:{verein:s.verein,mannschaft:s.mannschaft,logoVerein:s.logoVerein,logoTeam:s.logoTeam,theme:s.theme},
     player:{id:p.id,name:p.name,jahrgang:p.jahrgang,geb:p.geb,position:p.position,foto:p.foto,edited:p.edited||''},
     messungen:p.codeOhneWerte?[]:mOf(p.id).map(m=>({id:m.id,pid:p.id,monat:m.monat,name:m.name,w:m.w})),
-    ohneWerte:!!p.codeOhneWerte,fokus,pools,
+    ohneWerte:!!p.codeOhneWerte,fokus,fokusRang:plan.pri.filter(x=>x.l).map(x=>x.t.name),pools,
     uebungen:exs.map(e=>Object.assign({},e,{videos:(e.videos||[]).filter(v=>v.typ==='link')}))};
 }
 /* Aenderungen von Spielerinnen (Geburtstag, Foto) übernehmen; verschlüsselt mit ihrem Code */
@@ -737,7 +737,7 @@ const DAUERN=[15,30,45,60],ME_POOL=15;
 const exMin=b=>b===RUMPF?3:5;
 function meBlocks(){
   const o=ui.me,D=o.dauer,warm=D<=15?3:D<=30?5:D<=45?7:8,cool=D<=15?2:D<=30?3:5;
-  const pools=ME.pools||{},f=o.fokus!=='auto'&&pools[o.fokus]?(o.fokus===RUMPF?[]:[o.fokus]):(ME.fokus||[]).filter(Boolean);
+  const pools=ME.pools||{},f=o.fokus!=='auto'&&pools[o.fokus]?(o.fokus===RUMPF?[]:[o.fokus]):meFokus();
   const pat=f.length>1?[f[0],RUMPF,f[1],f[0],f[1],RUMPF]:f.length?[f[0],RUMPF,f[0]]:[RUMPF];
   const fehlt=meFehlt();
   const q={};Object.keys(pools).forEach(b=>{q[b]=shuffled(pools[b].map(exByNr).filter(e=>e&&(o.ort==='alle'||e.ort===o.ort)&&(o.partner||!e.partner)&&matOk(e,fehlt)),ME.player.id+'|'+o.variante+'|'+b);});
@@ -745,6 +745,18 @@ function meBlocks(){
   while(more){more=false;
     for(const b of pat){const l=q[b],m=exMin(b);if(l&&l.length&&m<=left){blocks.push({b,e:l.shift(),min:m});left-=m;more=true;}}}
   return {warm,cool,blocks,sum:D-left};
+}
+/* Ausdauer in den Schwerpunkt-Einheiten (z. B. fürs Home-Workout abschaltbar), gespeichert im Gerät */
+const AUSDAUER=TESTS.find(t=>t.key==='shuttle').name;
+function meAusdauer(){
+  if(ui.me.ausdauer==null){let v=null;try{v=localStorage.getItem('ld-me-ausdauer');}catch(e){}ui.me.ausdauer=v!=='0';}
+  return ui.me.ausdauer;
+}
+/* Automatische Schwerpunkte; ohne Ausdauer rückt der nächste aus der Rangfolge nach */
+function meFokus(){
+  const f=(ME.fokus||[]).filter(Boolean);
+  if(meAusdauer()||!f.includes(AUSDAUER))return f;
+  return (ME.fokusRang||f).filter(b=>b!==AUSDAUER&&(ME.pools||{})[b]).slice(0,Math.max(f.length,1));
 }
 /* Material der Spielerin: gespeichert wird, was FEHLT (wie bei den Materialprofilen), damit neue Materialien standardmaessig als vorhanden gelten */
 function meFehlt(){
@@ -774,9 +786,10 @@ function mePlan(){
   return `<div class="section-h"><h2>Mein Trainingsplan</h2><span class="hint">${r.blocks.length?'≈ '+r.sum+' Minuten':''}</span></div>
   <div class="opts no-print">
     <div class="field">Dauer<div class="toggle" role="group" aria-label="Dauer">${DAUERN.map(d=>`<button data-act="meDauer" data-v="${d}" aria-pressed="${o.dauer===d}">${d} min</button>`).join('')}</div></div>
-    <label class="field">Schwerpunkt<select data-chg="meFokus">${opt('auto',(ME.ohneWerte?'vom Trainerteam':'meine Förderschwerpunkte')+((ME.fokus||[]).length?' ('+ME.fokus.join(', ')+')':''),o.fokus)}${Object.keys(ME.pools||{}).filter(b=>ME.pools[b].length).map(b=>opt(b,b,o.fokus)).join('')}</select></label>
+    <label class="field">Schwerpunkt<select data-chg="meFokus">${opt('auto',(ME.ohneWerte?'vom Trainerteam':'meine Förderschwerpunkte')+(meFokus().length?' ('+meFokus().join(', ')+')':''),o.fokus)}${Object.keys(ME.pools||{}).filter(b=>ME.pools[b].length).map(b=>opt(b,b,o.fokus)).join('')}</select></label>
     <label class="field">Ort<select data-chg="meOrt">${opt('alle','alle',o.ort)}${ORTE.map(n=>opt(n,'nur '+n,o.ort)).join('')}</select></label>
     ${meMatField()}${partnerChk('mePartner',o.partner)}
+    ${o.fokus==='auto'&&(ME.fokus||[]).includes(AUSDAUER)?`<label class="field">Ausdauer<span class="chk"><input type="checkbox" data-chg="meAusdauer"${meAusdauer()?' checked':''}>im Schwerpunkt</span></label>`:''}
     <div class="field">Übungen<button class="btn" data-act="meReroll">Andere Übungen</button></div>
   </div>
   ${r.blocks.length?`
@@ -1699,6 +1712,7 @@ const CHG={
   meMat:el=>{const f=meFehlt();if(el.checked)f.delete(el.value);else f.add(el.value);meSaveFehlt();render();},
   meFokus:el=>{ui.me.fokus=el.value;render();},
   mePartner:el=>{ui.me.partner=el.checked;render();},
+  meAusdauer:el=>{ui.me.ausdauer=el.checked;try{localStorage.setItem('ld-me-ausdauer',el.checked?'1':'0');}catch(e){}render();},
   meGeb:el=>{if(!ME)return;const g=el.value;if(!validGeb(g)){toast('Bitte ein gültiges Datum eingeben.');el.value=DB.players[0].geb||'';return;}
     DB.players[0].geb=g;meSubmit();},
   mePhoto:async el=>{if(!ME)return;const f=el.files[0];if(!f)return;
