@@ -488,6 +488,7 @@ dialog#train::backdrop{overflow:hidden;overscroll-behavior:contain}
 .log li span+span{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
 .log li.skip{color:var(--muted)}
 .log .hint{padding:0 16px 12px;margin:6px 0 0}
+.log .logdel{padding:0 10px 10px;justify-content:flex-end}
 .stufe{margin:12px 0}
 .stufe .opts{margin:8px 0}
 table.kd select{min-width:150px}

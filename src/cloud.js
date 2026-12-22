@@ -75,5 +75,8 @@ export const cloud={
   /* neueste zuerst; since: nur Eintraege ab diesem Serverzeitpunkt */
   async trainings(id,since){const c=await sb();let q=c.from('player_trainings').select('lookup,id,data,created_at').eq('team_id',id);
     if(since)q=q.gte('created_at',since);const {data,error}=await q.order('created_at',{ascending:false}).limit(1000);if(error)fail(error);return data;},
+  /* Anzahl, um auf anderen Geraeten entfernte Eintraege zu bemerken */
+  async trainingCount(id){const c=await sb();const {count,error}=await c.from('player_trainings').select('id',{count:'exact',head:true}).eq('team_id',id);if(error)fail(error);return count;},
+  async deleteTraining(lookup,id){const c=await sb();const {error}=await c.from('player_trainings').delete().eq('lookup',lookup).eq('id',id);if(error)fail(error);},
   async deleteTrainings(lookups){const c=await sb();const {error}=await c.from('player_trainings').delete().in('lookup',lookups);if(error)fail(error);}
 };

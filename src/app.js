@@ -365,9 +365,10 @@ async function pullLog(){
     if(logTeam!==team){logTeam=team;logRows=[];LOG=[];logDec.clear();
       logRows=(await localStore.log(team))||[];if(logRows.length)await readLog();}
     const last=logRows.reduce((m,r)=>r.created_at>m?r.created_at:m,'');
-    /* beim ersten Abruf nach dem Start alles, danach nur Neues */
-    const full=!pullLog.done||pullLog.done!==team,rows=await cloud.trainings(team,full?null:last);
-    const have=new Set(logRows.map(r=>r.id)),add=rows.filter(r=>!have.has(r.id));
+    /* beim ersten Abruf nach dem Start alles, danach nur Neues; passt die Anzahl nicht, wurde anderswo etwas entfernt: wieder alles */
+    let full=!pullLog.done||pullLog.done!==team,rows=await cloud.trainings(team,full?null:last);
+    const have=new Set(logRows.map(r=>r.id));let add=rows.filter(r=>!have.has(r.id));
+    if(!full&&await cloud.trainingCount(team)!==logRows.length+add.length){full=true;rows=await cloud.trainings(team);add=rows.filter(r=>!have.has(r.id));}
     const gone=full&&rows.length<logRows.length+add.length;
     if(full)logRows=rows;else logRows=add.concat(logRows);
     pullLog.done=team;logErr='';
@@ -436,7 +437,8 @@ function renderLog(){
     return `<details class="panel"><summary><span class="nm"><b>${esc(p.name)}</b>${o.neu.has(x.id)?' <span class="chip neu">neu</span>':''}<small>${logTime(x.at)}</small></span>
       <span class="fx">${x.min} min<small>${x.ex.length-skip} von ${x.ex.length} Übungen</small></span></summary>
       <ol>${x.ex.map(e=>`<li${e.s<LOG_SKIP?' class="skip"':''}><div><span>${esc(e.n)}</span><span>${e.s<LOG_SKIP?'übersprungen':twClock(e.s*1000)+' min'}</span></div></li>`).join('')}</ol>
-      <p class="hint">Geplant waren ${x.plan} min mit Aufwärmen und Cool-down. Die Zeit zeigt, wie lange die Übung auf dem Bildschirm offen war; unter ${LOG_SKIP} Sekunden gilt sie als übersprungen.</p></details>`;}).join('')}</div>`
+      <p class="hint">Geplant waren ${x.plan} min mit Aufwärmen und Cool-down. Die Zeit zeigt, wie lange die Übung auf dem Bildschirm offen war; unter ${LOG_SKIP} Sekunden gilt sie als übersprungen.</p>
+      <div class="row no-print logdel"><button class="btn ghost small danger" data-act="logDel" data-v="${x.id}">Aus der Liste entfernen</button></div></details>`;}).join('')}</div>`
   :'<div class="panel empty">Noch kein beendetes Training. Einträge erscheinen, sobald eine Spielerin in ihrem Zugang „Training starten“ nutzt und bis zum Ende durchgeht.</div>'}`;
 }
 async function refreshAccount(){
@@ -1858,6 +1860,13 @@ const ACT={
   ttClear:()=>{if(confirm('Alle noch nicht übernommenen Eingaben verwerfen?')){ui.tt.vals={};render();}},
   ttApply:()=>applyTesttag(),
   trSub:a=>{ui.tr.sub=a.dataset.v;ui.log.neu.clear();render();},
+  logDel:async a=>{const id=a.dataset.v,x=LOG.find(x=>x.id===id),r=logRows.find(r=>r.id===id);if(!x||!r)return;
+    if(!confirm('Training von „'+pById(x.pid).name+'“ ('+logTime(x.at)+') entfernen?\n\nEs verschwindet für das ganze Trainerteam und lässt sich nicht wiederherstellen.'))return;
+    a.disabled=true;
+    try{await cloud.deleteTraining(r.lookup,id);}
+    catch(e){console.error(e);a.disabled=false;toast(navigator.onLine?'Entfernen fehlgeschlagen. Bitte später erneut versuchen.':'Zum Entfernen wird eine Internetverbindung gebraucht.');return;}
+    logRows=logRows.filter(r=>r.id!==id);LOG=LOG.filter(x=>x.id!==id);await localStore.setLog(SYNC.team,logRows).catch(e=>console.error(e));
+    render();toast('Training entfernt.');},
   logOpen:()=>{ui.tr.sub='log';ui.log.pid='';go('training');},
   reroll:()=>{ui.tr.variante=ui.tr.variante%9+1;swapClear('tr|'+ui.pid);render();},
   tpReroll:()=>{ui.tp.variante=ui.tp.variante%9+1;render();},
