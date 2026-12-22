@@ -1091,7 +1091,7 @@ function twRender(){
     d.classList.remove('over','rest','work');
     d.innerHTML=`<div class="tw-body tw-done"><h2>Geschafft!</h2>
       <p>Training beendet, Dauer ${Math.max(1,Math.round(twActive()/60000))} min.</p>
-      <p class="hint" id="twSent" role="status">${meQueue().length?'Wird an dein Trainerteam gemeldet …':'Dein Trainerteam sieht dieses Training.'}</p>
+      <p class="hint" id="twSent" role="status"></p>
       <button class="btn primary" data-act="twClose" autofocus>Fertig</button></div>`;
     $('.tw-done button').focus();return;
   }
@@ -1137,7 +1137,7 @@ async function meSend(){
         if(!await cloud.submitTraining(lk,x.id,await sealWith(key,x.v))){ok=false;break;}
         meQueueSet(meQueue().filter(y=>y.id!==x.id));}}
     catch(e){console.error(e);ok=false;}
-    const el=$('#twSent');if(el)el.textContent=ok?'Dein Trainerteam sieht dieses Training.':'Noch nicht gemeldet. Wird automatisch nachgeholt, sobald es wieder klappt.';
+    const el=$('#twSent');if(el)el.textContent=ok?'':'Noch nicht gemeldet. Wird automatisch nachgeholt, sobald es wieder klappt.';
   })();
   try{await meSending;}finally{meSending=null;}
 }
