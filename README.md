@@ -13,18 +13,23 @@ Leistungsdiagnostik für Handball-Mannschaften als installierbare Web-App. Läuf
 
 **Bewegte Figuren:** Jede Übung ohne eigenes Bild zeigt eine gezeichnete Figur oder einen Laufweg von oben. Die Zuordnung läuft über den Übungsnamen in `src/data/figuren.json`, die Zeichnungen stehen als Zahlen in `src/figuren.js`. Bei neuen oder umbenannten Standardübungen dort den Namen ergänzen; hochgeladene Bilder haben Vorrang.
 
+**Übungsstufe je Spielerin:** Unter Kader oder Training → Trainingsplan legt das Trainerteam fest, bis zu welcher **Altersklasse** und auf welchem **Niveau** (gemischt, Einsteiger, Fortgeschritten) eine Spielerin Übungen bekommt, z. B. eine D-Jugendliche mit C-Jugend und Fortgeschritten. Das gilt für den Trainingsplan des Trainerteams und für ihre eigenen Pläne. Gibt es in einem Bereich weniger als 6 fortgeschrittene Übungen, kommen einfachere dazu. Die DHB-Einordnung bleibt beim echten Alter.
+
+**Beendete Trainings:** Geht eine Spielerin ihr Training bis zum Ende durch, sieht es das Trainerteam unter Training → Beendet: wann, wie lange, welche Übungen und wie lange jede offen war (unter 10 Sekunden gilt als übersprungen). Neue Trainings zeigen eine Zahl am Reiter „Training“ und ein Hinweis in der Teamübersicht; was gesehen wurde, merkt sich jedes Gerät selbst. Die App fragt beim Öffnen und danach jede Minute ab, bei geschlossener App kommt keine Nachricht. Ohne Internet bleibt der Eintrag auf dem Handy der Spielerin und wird nachgereicht. Je Zugangscode bleiben die letzten 50 Trainings gespeichert.
+
 ## Sicherheit
 
 - Die Mannschaftsdaten werden im Browser mit dem Mannschaftspasswort verschlüsselt (AES-256-GCM, PBKDF2). Supabase speichert nur verschlüsselte Daten.
 - Beim Verbinden prüft der Server einen aus Passwort und Mannschaftsname abgeleiteten Nachweis (bcrypt-gehasht). Fehlversuche werden je Mannschaft gebremst (20 in 15 Minuten).
 - Jede Spielerin bekommt einen eigenen, mit ihrem Code verschlüsselten Auszug. Abrufbar nur mit dem exakten Code (SHA-256 als Schlüssel), ein Auflisten ist nicht möglich.
 - Änderungen der Spielerin (Geburtstag, Foto) werden ebenfalls mit ihrem Code verschlüsselt abgelegt. Nur Geräte des Trainerteams kennen den Code, übernehmen die Änderung und löschen den Eintrag danach. Je Spielerin gibt es höchstens eine offene Änderung.
+- Beendete Trainings sind ebenfalls mit dem Code der Spielerin verschlüsselt (Tabelle `player_trainings`). Frühere Codes bleiben im Mannschaftsdokument gespeichert, damit ältere Einträge nach einem Codewechsel lesbar bleiben. Beim Löschen einer Spielerin werden ihre Trainings mit gelöscht.
 - Ein vergessenes Mannschaftspasswort kann niemand wiederherstellen. Lokale Sicherung über „Daten sichern (JSON)“.
 
 ## Supabase einrichten (einmalig)
 
 1. **Region prüfen**: Project Settings → General. Für Daten Minderjähriger möglichst eine EU-Region (z. B. Frankfurt).
-2. **Datenbank**: SQL Editor → nacheinander den Inhalt von `supabase/migrations/001_init.sql`, `002_player_updates.sql`, `003_rename_team.sql` und `004_std_library.sql` einfügen → jeweils Run. Bereits ausgeführte Dateien nicht wiederholen, nur die neuen.
+2. **Datenbank**: SQL Editor → nacheinander den Inhalt von `supabase/migrations/001_init.sql`, `002_player_updates.sql`, `003_rename_team.sql`, `004_std_library.sql` und `005_player_trainings.sql` einfügen → jeweils Run. Bereits ausgeführte Dateien nicht wiederholen, nur die neuen.
 3. **Anmeldung**: Authentication → Sign In / Providers
    - „Allow new users to sign up“: an (wird für die anonyme Anmeldung gebraucht)
    - „Allow anonymous sign-ins“: an

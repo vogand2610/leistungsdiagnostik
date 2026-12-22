@@ -468,3 +468,34 @@ dialog#train::backdrop{overflow:hidden;overscroll-behavior:contain}
 .ex>.figs{margin-bottom:2px}.blk .figs,.media-edit .figs{max-width:420px;margin-top:6px}
 .tw-body .fig svg{max-height:32vh}.tw-body .figs.multi .fig svg{max-height:20vh}
 @media print{.fig svg{max-height:110px}}
+/* Beendete Trainings */
+.nbadge{display:inline-block;min-width:20px;padding:1px 6px;border-radius:999px;background:#FFCE00;color:#111418;font:700 13px/18px var(--body);text-align:center;vertical-align:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.lognote{background:var(--sunk);border:1px solid var(--line);margin:0 0 16px}
+.log{display:grid;gap:8px;margin-top:10px}
+.log details{padding:0}
+.log summary{display:flex;align-items:center;gap:12px;padding:12px 16px;cursor:pointer;list-style:none}
+.log summary::-webkit-details-marker{display:none}
+.log summary::after{content:"▾";color:var(--muted)}
+.log details[open] summary::after{content:"▴"}
+.log .nm{flex:1;min-width:0}
+.log .fx{text-align:right;font-weight:600}
+.log small{display:block;color:var(--muted);font-weight:400;font-size:14px}
+.log .neu{background:#FFCE00;color:#111418}
+.log ol{margin:0;padding:4px 16px 4px 38px;border-top:1px solid var(--line)}
+.log li{padding:6px 0}
+.log li div{display:flex;justify-content:space-between;gap:12px}
+.log li span+span{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.log li.skip{color:var(--muted)}
+.log .hint{padding:0 16px 12px;margin:6px 0 0}
+.stufe{margin:12px 0}
+.stufe .opts{margin:8px 0}
+table.kd select{min-width:150px}
+table.kd select[data-f="uebAk"]{min-width:205px}
+@media (max-width:600px){
+  .seg{display:grid;grid-template-columns:1fr 1fr}
+  .seg button:nth-child(odd){border-left:0}
+  .seg button:nth-child(n+3){border-top:1px solid var(--line)}
+}
+table.kd input[data-f="jahrgang"]{min-width:80px}
+table.kd input[data-f="position"],table.kd input[data-f="notiz"]{min-width:110px}

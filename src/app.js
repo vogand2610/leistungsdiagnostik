@@ -55,9 +55,10 @@ const shareCache=new Map(), shareKeys=new Map();
 const SEC={key:null,salt:null,pw:null};
 const ui={tab:'team', pid:null, teamJg:new Set(), teamSort:'score',
   tt:{monat:thisMonth(), name:'', test:'sprung', jg:new Set(), vals:{}},
-  tr:{sub:'plan', s1:'auto', s2:'auto', extra:'', halle:'', niveau:'alle', ort:'alle', variante:1, ak:'auto', partner:true},
+  tr:{sub:'plan', s1:'auto', s2:'auto', extra:'', halle:'', ort:'alle', variante:1, partner:true},
   tp:{jg:new Set(), format:'integriert', ort:'auto', variante:1, halle:'', partner:true}, matEdit:null, cmp:'',
   lib:{q:'', bereich:'', niveau:'', ort:'', ak:'', src:'', partner:'', open:null}, mEmail:'',
+  log:{pid:'', neu:new Set()},
   me:{dauer:30, ort:'alle', variante:1, fokus:'auto', partner:true}};
 
 /* ---------- Hilfsfunktionen ---------- */
@@ -196,6 +197,8 @@ function accessCard(p,link){
 const cardName=p=>'Zugang '+p.name.replace(/[^\p{L}\p{N} ,-]/gu,'').replace(/,\s*/g,' ').trim()+'.png';
 /* Zugangscodes für Spielerinnen: 10 Zeichen aus 32 (50 Bit), ohne verwechselbare Zeichen */
 const CODE_ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/* frühere Codes merken, damit ihre bisherigen Trainings lesbar bleiben */
+function oldCode(p){if(p.code)p.codeAlt=[p.code,...(p.codeAlt||[])].slice(0,5);}
 function newCode(){const s=[...crypto.getRandomValues(new Uint8Array(10))].map(x=>CODE_ABC[x&31]).join('');return s.slice(0,5)+'-'+s.slice(5);}
 const normCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 async function lookupOf(code){return hex(await crypto.subtle.digest('SHA-256',enc.encode('ld-lookup-v1:'+normCode(code))));}
@@ -257,7 +260,7 @@ async function syncNow(){
       if(rev==null){if(!await stillMember()){setSync('relogin');return;}rev=await cloud.rev(SYNC.team);}
       if(rev!=null&&rev!==SYNC.base){
         const r=await cloud.pull(SYNC.team);
-        if(!SYNC.pending||!keepLocal()){await adopt(r);return;}
+        if(!SYNC.pending||!keepLocal()){await adopt(r);if(SYNC.base===r.rev)schedulePush(500);return;}
         SYNC.base=r.rev;
       }
       if(stdDirty)await pushStd();else await refreshStd();
@@ -269,6 +272,7 @@ async function syncNow(){
         await saveSync();
       }
       await publishShares();
+      await pullLog();
       setSync('ok');
     }catch(e){console.error(e);navigator.onLine?setSync('error',cloudMsg(e)):setSync('offline');}
   })();
@@ -322,7 +326,7 @@ function sharePayload(p){
   const fokus=plan.secs.filter(x=>x.title.startsWith('Schwerpunkt')).map(x=>x.b);
   const akMax=akIdx(playerAk(p)),young=akMax<=2,pools={},exs=[];
   allBereiche().forEach(b=>{
-    pools[b]=pickEx(b,{akMax,niveau:'alle',orte:null,ortPrio:young?['Zuhause','Halle/Platz','Fitnessstudio']:['Fitnessstudio','Zuhause','Halle/Platz'],seed:p.id+'|share',n:ME_POOL}).list.map(e=>{if(!exs.includes(e))exs.push(e);return e.nr;});
+    pools[b]=pickEx(b,{akMax,niveau:p.niveau||'alle',auf:NIVEAU_MIN,orte:null,ortPrio:young?['Zuhause','Halle/Platz','Fitnessstudio']:['Fitnessstudio','Zuhause','Halle/Platz'],seed:p.id+'|share',n:ME_POOL}).list.map(e=>{if(!exs.includes(e))exs.push(e);return e.nr;});
   });
   return {v:2,settings:{verein:s.verein,mannschaft:s.mannschaft,logoVerein:s.logoVerein,logoTeam:s.logoTeam,theme:s.theme},
     player:{id:p.id,name:p.name,jahrgang:p.jahrgang,geb:p.geb,position:p.position,foto:p.foto,edited:p.edited||''},
@@ -348,6 +352,92 @@ async function applyPlayerUpdates(){
     await cloud.deleteUpdate(r.lookup,r.created_at);
   }
   if(n){changed();await persist();render();toast(n+(n>1?' Änderungen':' Änderung')+' von Spielerinnen übernommen.');}
+}
+/* ---------- Beendete Trainings der Spielerinnen ----------
+   Liegen in einer eigenen Tabelle, je Eintrag verschlüsselt mit dem Code der Spielerin (auch früheren Codes, p.codeAlt).
+   LOG = entschlüsselte Einträge {id,pid,at,min,plan,ex:[{nr,n,s}]}, neueste zuerst; gesehen wird je Gerät gemerkt. */
+let LOG=[],logRows=[],logErr='',logTeam=null;
+const logDec=new Map();
+const LOG_NEU=30*864e5;
+async function pullLog(){
+  const team=SYNC.team;
+  try{
+    if(logTeam!==team){logTeam=team;logRows=[];LOG=[];logDec.clear();
+      logRows=(await localStore.log(team))||[];if(logRows.length)await readLog();}
+    const last=logRows.reduce((m,r)=>r.created_at>m?r.created_at:m,'');
+    /* beim ersten Abruf nach dem Start alles, danach nur Neues */
+    const full=!pullLog.done||pullLog.done!==team,rows=await cloud.trainings(team,full?null:last);
+    const have=new Set(logRows.map(r=>r.id)),add=rows.filter(r=>!have.has(r.id));
+    const gone=full&&rows.length<logRows.length+add.length;
+    if(full)logRows=rows;else logRows=add.concat(logRows);
+    pullLog.done=team;logErr='';
+    if(add.length||gone)await localStore.setLog(team,logRows);
+    const known=new Set(LOG.map(x=>x.id));await readLog();
+    const neu=LOG.filter(x=>!known.has(x.id)&&logNeu(x));
+    if(neu.length){const n=[...new Set(neu.map(x=>pById(x.pid).name))];
+      toast(neu.length===1?n[0]+' hat ein Training beendet.':neu.length+' Trainings beendet: '+n.slice(0,3).join('; ')+(n.length>3?' …':''));}
+    if(neu.length||gone||known.size!==LOG.length)logShow();
+  }catch(e){console.error(e);
+    logErr=/player_trainings|PGRST205|42P01/.test((e.code||'')+' '+e.message)?'setup':'load';
+    if(LOG.length)logShow();}
+}
+async function readLog(){
+  const by=new Map();for(const p of DB.players)for(const c of [p.code,...(p.codeAlt||[])].filter(Boolean))by.set(await lookupOf(c),{p,c});
+  const out=[];
+  for(const r of logRows){
+    const o=by.get(r.lookup);if(!o)continue;
+    if(!logDec.has(r.id)){let v=null;try{v=cleanLog(await openWith(await shareKey(o.c),r.data),r);}catch(e){console.error(e);}logDec.set(r.id,v);}
+    const v=logDec.get(r.id);if(v)out.push(Object.assign({},v,{pid:o.p.id}));
+  }
+  LOG=out.sort((a,b)=>b.at.localeCompare(a.at));
+}
+/* nur erwartete Felder übernehmen; ein Zeitpunkt in der Zukunft (falsch gestellte Uhr) gilt ab dem Eingang */
+function cleanLog(v,r){
+  const num=(x,max)=>Math.max(0,Math.min(max,Math.round(+x)||0)),t=Date.parse(v&&v.at),rx=Date.parse(r.created_at);
+  if(!v||!Array.isArray(v.ex))return null;
+  return {id:r.id,at:new Date(isNaN(t)||t>rx?rx:t).toISOString(),min:num(v.min,1440),plan:num(v.plan,600),
+    ex:v.ex.slice(0,60).map(x=>({nr:num(x&&x.nr,1e9),n:String(x&&x.n||'').slice(0,120),s:num(x&&x.s,86400)}))};
+}
+function logSeen(){let a=[];try{a=JSON.parse(localStorage.getItem('ld-log-seen:'+SYNC.team)||'[]');}catch(e){}return new Set(Array.isArray(a)?a:[]);}
+const logNeu=(x,seen)=>Date.now()-Date.parse(x.at)<LOG_NEU&&!(seen||logSeen()).has(x.id);
+function logUnseen(){if(ME||!SYNC.team||!LOG.length)return [];const s=logSeen();return LOG.filter(x=>pById(x.pid)&&logNeu(x,s));}
+function logMark(list){if(!list.length)return;const s=logSeen();list.forEach(x=>s.add(x.id));
+  try{localStorage.setItem('ld-log-seen:'+SYNC.team,JSON.stringify(LOG.filter(x=>s.has(x.id)).map(x=>x.id)));}catch(e){}}
+/* neu zeichnen, aber niemanden beim Eintippen unterbrechen */
+function logShow(){
+  const a=document.activeElement;
+  if(document.querySelector('dialog[open]')||(a&&a.closest('#view')&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)))logBadge();else render();
+}
+function logBadge(){
+  const n=logUnseen().length,b=$('#tabs [data-tab="training"]');
+  b.innerHTML='Training'+(n?` <span class="nbadge" aria-hidden="true">${n}</span><span class="vh">, ${n} neu beendet</span>`:'');
+}
+const logTime=at=>{const d=new Date(at),n=new Date(),t=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}),
+  days=Math.round((new Date(n.getFullYear(),n.getMonth(),n.getDate())-new Date(d.getFullYear(),d.getMonth(),d.getDate()))/864e5);
+  return (days===0?'heute':days===1?'gestern':d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'}))+', '+t+' Uhr';};
+function logNotice(){
+  const l=logUnseen();if(!l.length)return '';
+  const n=[...new Set(l.map(x=>pById(x.pid).name))];
+  return `<div class="banner no-print lognote"><span style="flex:1;min-width:200px"><b>${l.length===1?'Neues Training beendet':l.length+' neue Trainings beendet'}:</b> ${esc(n.slice(0,4).join('; '))}${n.length>4?' und '+(n.length-4)+' weitere':''}</span><button class="btn small primary" data-act="logOpen">Ansehen</button></div>`;
+}
+const LOG_SKIP=10;
+function renderLog(){
+  const o=ui.log;
+  if(!SYNC.team)return '<div class="panel empty"><h2>Noch keine Trainings</h2><p>Beendete Trainings der Spielerinnen kommen hier an, sobald die Mannschaft online ist (Daten → Online-Mannschaft).</p></div>';
+  if(o.pid&&!pById(o.pid))o.pid='';
+  const all=LOG.filter(x=>pById(x.pid)),fresh=logUnseen().filter(x=>!o.pid||x.pid===o.pid);
+  fresh.forEach(x=>o.neu.add(x.id));logMark(fresh);
+  const list=all.filter(x=>!o.pid||x.pid===o.pid),wk=list.filter(x=>Date.now()-Date.parse(x.at)<7*864e5).length;
+  const warn=logErr==='setup'?'Die Datenbank ist noch nicht vorbereitet: Bitte als Master im Supabase-Dashboard die Datei „005_player_trainings.sql“ ausführen (Anleitung in der README).':logErr==='load'?'Der letzte Abruf ist fehlgeschlagen. Angezeigt wird der zuletzt geladene Stand.':'';
+  return `<div class="section-h"><h2>Beendete Trainings</h2><span class="hint">${list.length?wk+' in den letzten 7 Tagen':''}</span></div>
+  ${warn?`<div class="sync-warn">${warn}</div>`:''}
+  <div class="opts no-print"><label class="field">Spielerin<select data-chg="logPid">${opt('','alle',o.pid)}${DB.players.slice().sort(byName).map(p=>{const n=all.filter(x=>x.pid===p.id).length;return opt(p.id,p.name+' ('+n+')',o.pid);}).join('')}</select></label></div>
+  ${list.length?`<div class="log">${list.map(x=>{const p=pById(x.pid),skip=x.ex.filter(e=>e.s<LOG_SKIP).length;
+    return `<details class="panel"><summary><span class="nm"><b>${esc(p.name)}</b>${o.neu.has(x.id)?' <span class="chip neu">neu</span>':''}<small>${logTime(x.at)}</small></span>
+      <span class="fx">${x.min} min<small>${x.ex.length-skip} von ${x.ex.length} Übungen</small></span></summary>
+      <ol>${x.ex.map(e=>`<li${e.s<LOG_SKIP?' class="skip"':''}><div><span>${esc(e.n)}</span><span>${e.s<LOG_SKIP?'übersprungen':twClock(e.s*1000)+' min'}</span></div></li>`).join('')}</ol>
+      <p class="hint">Geplant waren ${x.plan} min mit Aufwärmen und Cool-down. Die Zeit zeigt, wie lange die Übung auf dem Bildschirm offen war; unter ${LOG_SKIP} Sekunden gilt sie als übersprungen.</p></details>`;}).join('')}</div>`
+  :'<div class="panel empty">Noch kein beendetes Training. Einträge erscheinen, sobald eine Spielerin in ihrem Zugang „Training starten“ nutzt und bis zum Ende durchgeht.</div>'}`;
 }
 async function refreshAccount(){
   master=null;
@@ -437,13 +527,14 @@ function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===ui.tab?'true':'false'));
   let ttl=VIEW_TITLES[ui.tab];
   if((ui.tab==='profil'||ui.tab==='me')&&pById(ui.pid))ttl+=': '+pById(ui.pid).name;
-  if(ui.tab==='training')ttl=ui.tr.sub==='plan'?'Trainingsplan'+(pById(ui.pid)?': '+pById(ui.pid).name:''):ui.tr.sub==='team'?'Teamprogramm':'Übungsbibliothek';
+  if(ui.tab==='training')ttl=ui.tr.sub==='plan'?'Trainingsplan'+(pById(ui.pid)?': '+pById(ui.pid).name:''):ui.tr.sub==='team'?'Teamprogramm':ui.tr.sub==='log'?'Beendete Trainings':'Übungsbibliothek';
   $('#printHead').innerHTML=`${logosHtml()}<div><h1>${esc(ttl)}</h1><div>${esc(subtitle())}${subtitle()?', ':''}Stand ${new Date().toLocaleDateString('de-DE')}</div></div>`;
   $('#view').innerHTML=VIEWS[ui.tab]();
   if(ui.tab==='testtag')refreshTTFeedback();
+  if(!ME)logBadge();
   fitList();figWatch();
 }
-function go(tab,pid){ui.tab=tab;if(pid)ui.pid=pid;render();window.scrollTo(0,0);}
+function go(tab,pid){ui.tab=tab;ui.log.neu.clear();if(pid)ui.pid=pid;render();window.scrollTo(0,0);}
 function jahrgaenge(){return [...new Set(DB.players.map(p=>p.jahrgang).filter(Boolean))].sort();}
 function jgToggle(set,act){
   return `<div class="toggle" role="group" aria-label="Jahrgang">
@@ -483,7 +574,7 @@ function renderTeam(){
     return {t,dist,n:cs.length,avg:cs.length?cs.reduce((a,b)=>a+b,0)/cs.length:null,low:dist[3]+dist[4]};
   }).sort((a,b)=>(b.avg||0)-(a.avg||0));
   const sortBtn=(k,label)=>`<button data-act="sort" data-v="${k}" aria-pressed="${s===k}">${label}</button>`;
-  return `
+  return `${logNotice()}
   <div class="filters no-print">
     <div class="field">Jahrgang${jgToggle(ui.teamJg,'teamJg')}</div>
     ${legend()}
@@ -912,9 +1003,11 @@ function twZeit(s){
   const e=exByNr(s.nr),iv=intervall(e);return iv?{iv,ms:iv[0].ms}:parseZeit(e.umfang);
 }
 const twStepMs=s=>{const z=s&&twZeit(s);return z?z.ms:0;};
-function twSave(){try{
+/* Zeit je Schritt in ms, fürs Protokoll des Trainerteams */
+function twMark(){const n=Date.now();if(TW.t[TW.i]!=null)TW.t[TW.i]+=n-TW.mark;TW.mark=n;}
+function twSave(){if(TW)twMark();try{
   if(!TW||TW.i>=TW.steps.length)localStorage.removeItem('ld-me-training');
-  else localStorage.setItem('ld-me-training',JSON.stringify({code:ME.code,at:Date.now(),steps:TW.steps,i:TW.i,round:TW.round,left:twLeft(),active:twActive()}));}catch(e){}}
+  else localStorage.setItem('ld-me-training',JSON.stringify({code:ME.code,at:Date.now(),steps:TW.steps,i:TW.i,round:TW.round,left:twLeft(),active:twActive(),t:TW.t}));}catch(e){}}
 function twSaved(){
   let s=null;try{s=JSON.parse(localStorage.getItem('ld-me-training')||'null');}catch(e){}
   return s&&s.code===ME.code&&Date.now()-s.at<12*3600e3&&Array.isArray(s.steps)&&s.steps[s.i]&&s.steps.every(x=>x.k!=='ex'||exByNr(x.nr))?s:null;
@@ -923,9 +1016,10 @@ function twSaved(){
 const twActive=()=>TW.active+Date.now()-TW.from;
 function twRun(){if(TW.left>0)TW.end=Date.now()+TW.left;}
 function twPause(){TW.left=twLeft();TW.end=0;}
-function twGo(i){TW.i=i;TW.end=0;TW.round=0;TW.left=twStepMs(TW.steps[i]);twSave();twRender();}
+function twGo(i){twMark();TW.i=i;TW.end=0;TW.round=0;TW.left=twStepMs(TW.steps[i]);twSave();if(i>=TW.steps.length)twFinish();twRender();}
 function twOpen(state,run){
-  TW=Object.assign({from:Date.now(),end:0,active:0,round:0},state);
+  TW=Object.assign({from:Date.now(),mark:Date.now(),end:0,active:0,round:0},state);
+  if(!Array.isArray(TW.t)||TW.t.length!==TW.steps.length)TW.t=TW.steps.map(()=>0);
   try{twAudio=twAudio||new (window.AudioContext||window.webkitAudioContext)();twAudio.resume();}catch(e){}
   if(run)twRun();
   const d=$('#train');if(!d.open){if(d.showModal)d.showModal();else d.setAttribute('open','');}
@@ -997,6 +1091,7 @@ function twRender(){
     d.classList.remove('over','rest','work');
     d.innerHTML=`<div class="tw-body tw-done"><h2>Geschafft!</h2>
       <p>Training beendet, Dauer ${Math.max(1,Math.round(twActive()/60000))} min.</p>
+      <p class="hint" id="twSent" role="status">${meQueue().length?'Wird an dein Trainerteam gemeldet …':'Dein Trainerteam sieht dieses Training.'}</p>
       <button class="btn primary" data-act="twClose" autofocus>Fertig</button></div>`;
     $('.tw-done button').focus();return;
   }
@@ -1023,6 +1118,28 @@ function twRender(){
     <div class="tw-sub"><span>${next?'Danach: '+esc(twName(next)):'Letzter Schritt'}</span>${z&&!z.iv&&z.ms>=60000?'<button class="btn ghost small" data-act="twPlus">+1 min</button>':''}</div>
   </div></div>`;
   d.classList.remove('over','rest','work');twUpdate();$('#twTitle').focus();figWatch();
+}
+/* Beendetes Training ans Trainerteam melden. Bis der Server es bestätigt, bleibt es im Gerät und wird erneut gesendet. */
+function meQueue(){let q=null;try{q=JSON.parse(localStorage.getItem('ld-me-log')||'null');}catch(e){}return q&&q.code===ME.code&&Array.isArray(q.list)?q.list:[];}
+function meQueueSet(list){try{if(list.length)localStorage.setItem('ld-me-log',JSON.stringify({code:ME.code,list}));else localStorage.removeItem('ld-me-log');}catch(e){}}
+function twFinish(){
+  const ex=TW.steps.map((s,i)=>s.k==='ex'?{nr:s.nr,n:twName(s),s:Math.round(TW.t[i]/1000)}:null).filter(Boolean);
+  const id=[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('');
+  meQueueSet(meQueue().concat({id,v:{at:new Date().toISOString(),min:Math.max(1,Math.round(twActive()/60000)),plan:TW.steps.reduce((a,s)=>a+(s.min||0),0),ex}}).slice(-50));
+  meSend();
+}
+let meSending=null;
+async function meSend(){
+  if(!ME||meSending)return meSending;
+  meSending=(async()=>{let ok=true;
+    try{const lk=await lookupOf(ME.code),key=await shareKey(ME.code);
+      for(let x;x=meQueue()[0];){
+        if(!await cloud.submitTraining(lk,x.id,await sealWith(key,x.v))){ok=false;break;}
+        meQueueSet(meQueue().filter(y=>y.id!==x.id));}}
+    catch(e){console.error(e);ok=false;}
+    const el=$('#twSent');if(el)el.textContent=ok?'Dein Trainerteam sieht dieses Training.':'Noch nicht gemeldet. Wird automatisch nachgeholt, sobald es wieder klappt.';
+  })();
+  try{await meSending;}finally{meSending=null;}
 }
 function twStartBtns(){
   const s=twSaved();
@@ -1113,7 +1230,7 @@ function renderKader(){
       <button class="btn primary" data-act="addP" style="align-self:flex-end">Spielerin anlegen</button>
     </div>
   </div>
-  ${list.length?`<div class="panel scroll" style="padding:8px 12px"><table class="kd"><thead><tr><th>Foto</th><th>Name</th><th>Jahrgang</th><th>Geburtsdatum</th><th>Position</th><th>Notiz</th><th>Messungen</th><th>Zugang</th><th></th></tr></thead><tbody>
+  ${list.length?`<div class="panel scroll" style="padding:8px 12px"><table class="kd"><thead><tr><th>Foto</th><th>Name</th><th>Jahrgang</th><th>Geburtsdatum</th><th>Position</th><th>Notiz</th><th>Übungen bis</th><th>Niveau</th><th>Messungen</th><th>Zugang</th><th></th></tr></thead><tbody>
   ${list.map(p=>`<tr>
     <td style="white-space:nowrap"><label class="phl"><span class="ph">${p.foto?`<img src="${esc(p.foto)}" alt="">`:esc(initials(p.name))}</span><span class="btn small">${p.foto?'Ändern':'Foto hinzufügen'}</span><input type="file" accept="image/*" hidden data-chg="photo" data-id="${p.id}"></label></td>
     <td><input value="${esc(p.name)}" data-chg="pField" data-id="${p.id}" data-f="name" aria-label="Name"></td>
@@ -1121,10 +1238,12 @@ function renderKader(){
     <td style="width:160px"><input type="date" value="${esc(p.geb)}" data-chg="pField" data-id="${p.id}" data-f="geb" aria-label="Geburtsdatum"></td>
     <td><input value="${esc(p.position)}" data-chg="pField" data-id="${p.id}" data-f="position" aria-label="Position"></td>
     <td><input value="${esc(p.notiz)}" data-chg="pField" data-id="${p.id}" data-f="notiz" aria-label="Notiz"></td>
+    <td>${akSelect(p)}</td><td>${nivSelect(p)}</td>
     <td class="muted" style="white-space:nowrap">${mOf(p.id).length} <button class="btn ghost small" data-act="open" data-v="${p.id}">Profil</button></td>
     <td style="white-space:nowrap">${p.code?`<button class="btn ghost small" data-act="codeShow" data-v="${p.id}">Code zeigen</button>${p.codeOhneWerte?' <span class="hint" title="Spielerin sieht keine Testwerte und keinen DHB-Vergleich">ohne Werte</span>':''}`:`<button class="btn small" data-act="codeNew" data-v="${p.id}">Code erzeugen</button>`}</td>
     <td style="white-space:nowrap">${p.foto?`<button class="btn ghost small" data-act="delPhoto" data-v="${p.id}">Foto entfernen</button>`:''}<button class="btn ghost small danger" data-act="delP" data-v="${p.id}">Löschen</button></td>
   </tr>`).join('')}</tbody></table></div>`:''}
+  <p class="hint">„Übungen bis“ und „Niveau“ bestimmen, welche Übungen eine Spielerin in ihrem Trainingsplan bekommt, z. B. eine D-Jugendliche mit C-Jugend und Fortgeschritten. Die DHB-Einordnung ihrer Werte ändert sich dadurch nicht.</p>
   <p class="hint">Fotos werden beim Einfügen auf 240 × 240 Pixel verkleinert, damit die Datei klein bleibt.</p>
   <p class="hint">Zugang: Mit ihrem Code sieht eine Spielerin nur ihre eigenen Werte und ihren Trainingsplan, ohne Notizen und Bemerkungen. Unter „Code zeigen“ lassen sich Testwerte und DHB-Vergleich für sie ausblenden.${SYNC.team?'':' Die Codes funktionieren, sobald die Mannschaft online ist (Daten → Online-Mannschaft).'}</p>`;
 }
@@ -1228,25 +1347,29 @@ function renderDaten(){
 /* ---------- Training ---------- */
 function renderTraining(){
   const s=ui.tr.sub;
+  const nl=s==='log'?0:logUnseen().length;
   return `<div class="seg no-print" role="tablist">
     <button data-act="trSub" data-v="plan" aria-current="${s==='plan'}">Trainingsplan</button>
     <button data-act="trSub" data-v="team" aria-current="${s==='team'}">Teamprogramm</button>
     <button data-act="trSub" data-v="lib" aria-current="${s==='lib'}">Übungsbibliothek</button>
-  </div>`+(s==='plan'?renderPlan():s==='team'?renderTeamProg():renderLib());
+    <button data-act="trSub" data-v="log" aria-current="${s==='log'}">Beendet${nl?` <span class="nbadge">${nl}</span>`:''}</button>
+  </div>`+(s==='plan'?renderPlan():s==='team'?renderTeamProg():s==='log'?renderLog():renderLib());
 }
-/* Übungsauswahl: Bereich, Altersklasse, Niveau, Ort; gemischt je Variante, dann nach Ort-Priorität sortiert */
+/* Übungsauswahl: Bereich, Altersklasse, Niveau, Ort; gemischt je Variante, dann nach Ort-Priorität sortiert.
+   auf: gibt es weniger fortgeschrittene Übungen als diese Zahl, kommen einfachere dazu (umgekehrt nie) */
+const NIVEAU_MIN=6;
 function pickEx(bereich,o){
   let pool=libActive().filter(e=>e.bereich===bereich&&akIdx(e.ak)<=o.akMax);
   if(o.kraft)pool=pool.filter(e=>e.kraft);
   if(o.partner===false)pool=pool.filter(e=>!e.partner);
-  if(o.niveau&&o.niveau!=='alle')pool=pool.filter(e=>e.niveau===o.niveau);
   if(o.orte)pool=pool.filter(e=>o.orte.includes(e.ort));
   if(o.fehlt&&o.fehlt.size)pool=pool.filter(e=>matOk(e,o.fehlt));
-  const total=pool.length;
   pool=shuffled(pool,o.seed+'|'+bereich);
   const pr=o.ortPrio||ORTE;
   pool.sort((a,b)=>pr.indexOf(a.ort)-pr.indexOf(b.ort));
-  return {list:pool.slice(0,o.n),total};
+  if(o.niveau&&o.niveau!=='alle'){const a=pool.filter(e=>e.niveau===o.niveau);
+    pool=o.auf&&o.niveau===NIVEAUS[1]?a.concat(pool.filter(e=>e.niveau!==o.niveau).slice(0,Math.max(0,o.auf-a.length))):a;}
+  return {list:pool.slice(0,o.n),total:pool.length};
 }
 function mediaHtml(e){
   const bs=e.bilder||[],vs=e.videos||[];
@@ -1303,7 +1426,12 @@ function matEditor(){
     <p class="hint" style="margin-bottom:0">${f.size?f.size+' Material'+(f.size>1?'ien':'')+' fehlen, '+libActive().filter(e=>!matOk(e,f)).length+' Übungen ausgeblendet.':'Alles vorhanden.'}</p>
   </div>`;
 }
-function playerAk(p){const ak=ageClass(p.jahrgang);return ak==='F-Jugend'?'E-Jugend':ak;}
+/* Altersklasse der Übungen: vom Trainerteam festgelegt (p.uebAk), sonst nach Jahrgang. Die DHB-Einordnung bleibt beim echten Alter. */
+function autoAk(p){const ak=ageClass(p.jahrgang);return ak==='F-Jugend'?'E-Jugend':ak;}
+function playerAk(p){return AKS.includes(p.uebAk)?p.uebAk:autoAk(p);}
+/* Altersklasse und Niveau der Übungen je Spielerin; gilt für den Trainingsplan hier und in ihrem Zugang */
+const akSelect=p=>`<select data-chg="pStufe" data-id="${p.id}" data-f="uebAk" aria-label="Übungen bis Altersklasse">${opt('','automatisch ('+autoAk(p)+')',p.uebAk||'')}${AKS.map(n=>opt(n,n,p.uebAk||'')).join('')}</select>`;
+const nivSelect=p=>`<select data-chg="pStufe" data-id="${p.id}" data-f="niveau" aria-label="Niveau der Übungen">${opt('','gemischt',p.niveau||'')}${NIVEAUS.map(n=>opt(n,n,p.niveau||'')).join('')}</select>`;
 function priorities(p){
   return TESTS.map(t=>{const l=lastOf(p.id,t.key),r=rankInJg(p,t);
     return {t,l,c:l?cat(t,l.v,p):null,r,key:l?cat(t,l.v,p)+(r?r.rank/(r.n+1):0)*.99:-1};})
@@ -1313,7 +1441,7 @@ function renderPlan(){
   if(!DB.players.length)return emptyState();
   const list=DB.players.slice().sort(byName);
   const p=pById(ui.pid)||list[0];ui.pid=p.id;
-  const o=ui.tr,{pri,autoAk,ak,secs}=planSections(p,Object.assign({},o,{skip:swapSet('tr|'+p.id)}));
+  const o=ui.tr,{pri,ak,secs}=planSections(p,Object.assign({},o,{skip:swapSet('tr|'+p.id)}));
   const testOpts=sel=>opt('auto','automatisch',sel)+TESTS.map(t=>opt(t.name,t.name,sel)).join('');
   return `
   <div class="pick">${playerPicker(list,p)}<span style="flex:1"></span>
@@ -1329,11 +1457,12 @@ function renderPlan(){
     <label class="field">Schwerpunkt 1<select data-chg="tr" data-k="s1">${testOpts(o.s1)}</select></label>
     <label class="field">Schwerpunkt 2<select data-chg="tr" data-k="s2">${testOpts(o.s2)}</select></label>
     <label class="field">Zusatzbereich<select data-chg="tr" data-k="extra">${opt('','keiner',o.extra)}${allBereiche().filter(b=>b!==RUMPF).map(b=>opt(b,b,o.extra)).join('')}</select></label>
-    <label class="field">Niveau<select data-chg="tr" data-k="niveau">${opt('alle','alle',o.niveau)}${NIVEAUS.map(n=>opt(n,n,o.niveau)).join('')}</select></label>
     <label class="field">Ort<select data-chg="tr" data-k="ort">${opt('alle','alle passenden',o.ort)}${ORTE.map(n=>opt(n,'nur '+n,o.ort)).join('')}</select></label>
     ${halleSelect('tr',o.halle)}${partnerChk('tr',o.partner)}
-    <label class="field">Altersklasse<select data-chg="tr" data-k="ak">${opt('auto','automatisch ('+autoAk+')',o.ak)}${AKS.map(n=>opt(n,n,o.ak)).join('')}</select></label>
   </div>
+  <div class="panel no-print stufe"><b>Übungsstufe für ${esc(p.name)}</b>
+    <div class="opts"><label class="field">Übungen bis Altersklasse${akSelect(p)}</label><label class="field">Niveau${nivSelect(p)}</label></div>
+    <p class="hint" style="margin-bottom:0">Wird bei der Spielerin gespeichert und gilt auch für die Pläne in ihrem Zugang. Gibt es in einem Bereich zu wenige fortgeschrittene Übungen, kommen einfachere dazu.</p></div>
   ${matEditor()}
   <p class="hint no-print">${o.halle&&halleById(o.halle)?'Material: „'+esc(halleById(o.halle).name)+'“, Übungen mit fehlendem Material sind ausgeblendet. ':''}Vorgeschlagen werden nur Übungen bis zur ${ak}. „Alle passenden“: bis C-Jugend Hometraining zuerst, ab B-Jugend Fitnessstudio zuerst. Variante ${o.variante}.</p>
   ${secs.map(s=>{const r=s.r;return `
@@ -1341,15 +1470,15 @@ function renderPlan(){
     ${r.list.length?`<div class="exlist">${r.list.map(e=>exCard(e,'','tr|'+p.id)).join('')}</div>`:'<div class="panel empty">Keine passende Übung. Filter lockern oder in der Übungsbibliothek ergänzen.</div>'}`;}).join('')}
   ${PLAN_HINTS}`;
 }
-const PLAN_AUTO={s1:'auto',s2:'auto',extra:'',halle:'',niveau:'alle',ort:'alle',variante:1,ak:'auto'};
+const PLAN_AUTO={s1:'auto',s2:'auto',extra:'',halle:'',ort:'alle',variante:1};
 function planSections(p,o){
   const pri=priorities(p),withVal=pri.filter(x=>x.l);
-  const autoAk=playerAk(p),ak=o.ak==='auto'?autoAk:o.ak,akMax=akIdx(ak);
+  const ak=playerAk(p),akMax=akIdx(ak);
   const s1=o.s1==='auto'?(withVal[0]&&withVal[0].t.name):o.s1;
   let s2=o.s2==='auto'?(withVal.find(x=>x.t.name!==s1)||{}).t:null;s2=o.s2==='auto'?(s2&&s2.name):o.s2;
   const young=akMax<=2;
   const ortMap={'alle':null,'Zuhause':['Zuhause'],'Halle/Platz':['Halle/Platz'],'Fitnessstudio':['Fitnessstudio']};
-  const base={akMax,niveau:o.niveau,orte:ortMap[o.ort],ortPrio:young?['Zuhause','Halle/Platz','Fitnessstudio']:['Fitnessstudio','Zuhause','Halle/Platz'],seed:p.id+'|'+o.variante,fehlt:fehltSet(o.halle),partner:o.partner!==false};
+  const base={akMax,niveau:p.niveau||'alle',auf:NIVEAU_MIN,orte:ortMap[o.ort],ortPrio:young?['Zuhause','Halle/Platz','Fitnessstudio']:['Fitnessstudio','Zuhause','Halle/Platz'],seed:p.id+'|'+o.variante,fehlt:fehltSet(o.halle),partner:o.partner!==false};
   const secs=[];
   if(s1)secs.push({title:'Schwerpunkt 1: '+s1,b:s1,n:6});
   if(s2&&s2!==s1)secs.push({title:'Schwerpunkt 2: '+s2,b:s2,n:4});
@@ -1359,7 +1488,7 @@ function planSections(p,o){
     if(!o.skip||!o.skip.size){s.r=pickEx(s.b,Object.assign({},base,{n:s.n}));return;}
     const all=pickEx(s.b,Object.assign({},base,{n:999}));
     s.r={list:swapIn(all.list.slice(0,s.n),all.list,o.skip),total:all.total};});
-  return {pri,autoAk,ak,secs};
+  return {pri,ak,secs};
 }
 const PLAN_HINTS=`<div class="section-h"><h2>Allgemeine Hinweise</h2></div>
   <div class="panel"><ul style="margin:0;padding-left:20px">
@@ -1728,7 +1857,8 @@ const ACT={
   ttTest:a=>{ui.tt.test=a.dataset.v;render();const f=document.querySelector('.ttrow input');if(f)f.focus();},
   ttClear:()=>{if(confirm('Alle noch nicht übernommenen Eingaben verwerfen?')){ui.tt.vals={};render();}},
   ttApply:()=>applyTesttag(),
-  trSub:a=>{ui.tr.sub=a.dataset.v;render();},
+  trSub:a=>{ui.tr.sub=a.dataset.v;ui.log.neu.clear();render();},
+  logOpen:()=>{ui.tr.sub='log';ui.log.pid='';go('training');},
   reroll:()=>{ui.tr.variante=ui.tr.variante%9+1;swapClear('tr|'+ui.pid);render();},
   tpReroll:()=>{ui.tp.variante=ui.tp.variante%9+1;render();},
   libOpen:a=>{const n=+a.dataset.v;ui.lib.open=ui.lib.open===n?null:n;render();},
@@ -1807,9 +1937,11 @@ const ACT={
     DB.players.push({id:uid('p'),name:n,jahrgang:isNaN(jg)?null:jg,geb:'',position:'',notiz:'',foto:''});changed();render();toast(n+' angelegt.');},
   /* zweistufig: Loeschen laesst sich nicht rueckgaengig machen und wird sofort auf alle Geraete uebertragen */
   delP:a=>{const p=pById(a.dataset.v);if(!p)return;
-    if(!confirm('Spielerin „'+p.name+'“ löschen?\n\nGelöscht werden auch alle '+mOf(p.id).length+' Messungen'+(p.code?' und ihr Zugangscode':'')+'.\n\n(Nur den Zugangscode entfernen: „Code zeigen“ → „Zugang entfernen“.)'))return;
+    if(!confirm('Spielerin „'+p.name+'“ löschen?\n\nGelöscht werden auch alle '+mOf(p.id).length+' Messungen, ihre beendeten Trainings'+(p.code?' und ihr Zugangscode':'')+'.\n\n(Nur den Zugangscode entfernen: „Code zeigen“ → „Zugang entfernen“.)'))return;
+    const codes=[p.code,...(p.codeAlt||[])].filter(Boolean);
     if(confirm('Wirklich endgültig löschen?\n\n„'+p.name+'“ kann danach nicht wiederhergestellt werden'+(SYNC.team?' und wird auch auf allen verbundenen Geräten gelöscht':'')+'.')){
-    DB.players=DB.players.filter(x=>x.id!==p.id);DB.messungen=DB.messungen.filter(m=>m.pid!==p.id);changed();render();}},
+    DB.players=DB.players.filter(x=>x.id!==p.id);DB.messungen=DB.messungen.filter(m=>m.pid!==p.id);LOG=LOG.filter(x=>x.pid!==p.id);changed();render();
+      if(SYNC.team&&codes.length)Promise.all(codes.map(lookupOf)).then(l=>{logRows=logRows.filter(r=>!l.includes(r.lookup));localStore.setLog(SYNC.team,logRows);return cloud.deleteTrainings(l);}).catch(e=>console.error(e));}},
   delPhoto:a=>{pById(a.dataset.v).foto='';changed();render();},
   delLogo:a=>{DB.settings[a.dataset.v]='';changed();render();},
   setPw:async()=>{const a=$('#pw1').value,b=$('#pw2').value;
@@ -1916,14 +2048,14 @@ const ACT={
     const f=new File([await accessCard(p,location.origin+location.pathname+'#s='+normCode(p.code))],cardName(p),{type:'image/png'});
     try{if(navigator.canShare({files:[f]}))await navigator.share({files:[f],title:'Zugang '+p.name});else ACT.codeCard(a);}catch(e){if(e.name!=='AbortError')ACT.codeCard(a);}},
   codeRenew:a=>{const p=pById(a.dataset.v);if(!p||!confirm('Neuen Code erzeugen? Der bisherige Code funktioniert dann nicht mehr.'))return;
-    p.code=newCode();changed();render();ACT.codeShow(a);},
+    oldCode(p);p.code=newCode();changed();render();ACT.codeShow(a);},
   codeDel:a=>{const p=pById(a.dataset.v);if(!p||!confirm('Zugang für '+p.name+' entfernen?'))return;
-    delete p.code;changed();ACT.closeMedia();render();},
+    oldCode(p);delete p.code;changed();ACT.closeMedia();render();},
   meStart:()=>showCodeForm(),
   twStart:()=>{const r=meBlocks();if(!r.blocks.length)return;
     const steps=[{k:'warm',min:r.warm},...r.blocks.map(x=>({k:'ex',nr:x.e.nr,min:x.min})),{k:'cool',min:r.cool}];
     twOpen({steps,i:0,left:r.warm*60000},true);},
-  twResume:()=>{const s=twSaved();if(!s){render();return;}twOpen({steps:s.steps,i:s.i,round:s.round||0,left:s.left,active:s.active||0},false);},
+  twResume:()=>{const s=twSaved();if(!s){render();return;}twOpen({steps:s.steps,i:s.i,round:s.round||0,left:s.left,active:s.active||0,t:s.t},false);},
   twToggle:()=>{if(TW.end)twPause();else{if(TW.left<=0){const z=twZeit(TW.steps[TW.i]);TW.round=(TW.round+1)%(z.iv?z.iv.length:z.sets*z.sides);TW.left=z.ms;}twRun();}twSave();twUpdate();},
   twPrev:()=>twGo(TW.i-1),
   twNext:()=>twGo(TW.i+1),
@@ -1938,7 +2070,8 @@ const ACT={
   meDelPhoto:()=>{if(!ME||!confirm('Foto entfernen?'))return;DB.players[0].foto='';meSubmit();},
   scoreInfo:(a,e)=>{e.preventDefault();const el=$('#scoreInfo');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},
   meNoInstall:()=>{try{localStorage.setItem('ld-me-noinstall','1');}catch(e){}const el=$('#meInstall');if(el)el.remove();},
-  meLogout:()=>{try{localStorage.removeItem('ld-me');localStorage.removeItem('ld-me-pending');localStorage.removeItem('ld-me-training');}catch(e){}location.hash='';location.reload();},
+  meLogout:()=>{if(ME&&meQueue().length&&!confirm('Ein beendetes Training ist noch nicht beim Trainerteam angekommen. Trotzdem abmelden? Der Eintrag geht dann verloren.'))return;
+    try{localStorage.removeItem('ld-me-log');localStorage.removeItem('ld-me');localStorage.removeItem('ld-me-pending');localStorage.removeItem('ld-me-training');}catch(e){}location.hash='';location.reload();},
   connectHow:()=>{$('#bannerSlot').innerHTML='';go('daten');},
   welcomeOff:()=>{$('#bannerSlot').innerHTML='';try{localStorage.setItem('ld-welcome-off','1');}catch(e){}}
 };
@@ -1947,6 +2080,8 @@ function newHalle(scope){const n=prompt('Name der Halle oder des Materialprofils
   toast('Jetzt antippen, welches Material dort fehlt.');}
 function toggleJg(set,v){if(!v){set.clear();return;}const n=+v;set.has(n)?set.delete(n):set.add(n);}
 const CHG={
+  logPid:el=>{ui.log.pid=el.value;render();},
+  pStufe:el=>{const p=pById(el.dataset.id);if(!p)return;if(el.value)p[el.dataset.f]=el.value;else delete p[el.dataset.f];swapClear('tr|'+p.id);changed();render();},
   pickPlayer:el=>{ui.pid=el.value;render();},
   codeOhneWerte:el=>{const p=pById(el.dataset.id);if(!p)return;if(el.checked)p.codeOhneWerte=true;else delete p.codeOhneWerte;
     changed();render();ACT.codeShow({dataset:{v:p.id}});},
@@ -2013,8 +2148,8 @@ window.addEventListener('beforeunload',e=>{if(dirty){persist();e.preventDefault(
 /* Tablets beenden Apps im Hintergrund oft ohne beforeunload */
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&dirty)persist();
   if(TW){if(document.visibilityState==='hidden')twSave();else twAwake();}
-  if(document.visibilityState==='visible')syncNow();});
-window.addEventListener('online',()=>syncNow());
+  if(document.visibilityState==='visible'){syncNow();if(ME&&meQueue().length)meSend();}});
+window.addEventListener('online',()=>{syncNow();if(ME&&meQueue().length)meSend();});
 window.addEventListener('offline',()=>{if(SYNC.team)setSync('offline');});
 setInterval(()=>{if(document.visibilityState==='visible')syncNow();},60000);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(DB&&(ui.tab==='daten'||ui.tab==='me'))render();if(DB&&!ME)installHint();});
@@ -2108,6 +2243,7 @@ async function openShare(code){
   document.body.classList.remove('locked');document.body.classList.add('player');
   $('#bannerSlot').innerHTML='';$('#hintSlot').innerHTML='';render();
   if(pend&&!pend.sent&&navigator.onLine)meSubmit();
+  if(meQueue().length)meSend();
   return true;
 }
 function showCodeForm(msg){

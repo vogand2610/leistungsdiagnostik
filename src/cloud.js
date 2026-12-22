@@ -68,5 +68,12 @@ export const cloud={
   /* ---------- Aenderungen durch Spielerinnen ---------- */
   async submitUpdate(lookup,data){const c=await sb();const {data:ok,error}=await c.rpc('submit_player_update',{p_lookup:lookup,p_data:data});if(error)fail(error);return ok;},
   async playerUpdates(id){const c=await sb();const {data,error}=await c.from('player_updates').select('lookup,data,created_at').eq('team_id',id);if(error)fail(error);return data;},
-  async deleteUpdate(lookup,createdAt){const c=await sb();const {error}=await c.from('player_updates').delete().eq('lookup',lookup).eq('created_at',createdAt);if(error)fail(error);}
+  async deleteUpdate(lookup,createdAt){const c=await sb();const {error}=await c.from('player_updates').delete().eq('lookup',lookup).eq('created_at',createdAt);if(error)fail(error);},
+
+  /* ---------- Beendete Trainings (verschluesselt, eigene Tabelle) ---------- */
+  async submitTraining(lookup,id,data){const c=await sb();const {data:ok,error}=await c.rpc('submit_player_training',{p_lookup:lookup,p_id:id,p_data:data});if(error)fail(error);return ok;},
+  /* neueste zuerst; since: nur Eintraege ab diesem Serverzeitpunkt */
+  async trainings(id,since){const c=await sb();let q=c.from('player_trainings').select('lookup,id,data,created_at').eq('team_id',id);
+    if(since)q=q.gte('created_at',since);const {data,error}=await q.order('created_at',{ascending:false}).limit(1000);if(error)fail(error);return data;},
+  async deleteTrainings(lookups){const c=await sb();const {error}=await c.from('player_trainings').delete().in('lookup',lookups);if(error)fail(error);}
 };

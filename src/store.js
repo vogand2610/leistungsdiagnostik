@@ -15,7 +15,7 @@ export const localStore={
     await set('doc:'+id,{payload,label:label||'',saved:new Date().toISOString()},idb);
     await set('current',id,idb);
   },
-  async remove(id){await del('doc:'+id,idb);await del('sync:'+id,idb);},
+  async remove(id){await del('doc:'+id,idb);await del('sync:'+id,idb);await del('log:'+id,idb);},
   async list(){
     const ks=(await keys(idb)).filter(k=>String(k).startsWith('doc:'));
     const out=[];for(const k of ks){const r=await get(k,idb);out.push({id:k.slice(4),label:r.label||'',saved:r.saved});}
@@ -24,6 +24,9 @@ export const localStore={
   /* Abgleich-Status je Mannschaft: {team,name,role,base,pending} */
   async syncState(id){return (await get('sync:'+id,idb))||null;},
   async setSyncState(id,s){if(s)await set('sync:'+id,s,idb);else await del('sync:'+id,idb);},
+  /* Offline-Kopie der beendeten Trainings, verschluesselt wie auf dem Server */
+  async log(id){return (await get('log:'+id,idb))||null;},
+  async setLog(id,rows){await set('log:'+id,rows,idb);},
   /* Offline-Kopie der Standard-Uebungsbibliothek: {rev,payload} */
   async std(){return (await get('std',idb))||null;},
   async setStd(s){await set('std',s,idb);},
