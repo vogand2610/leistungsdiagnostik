@@ -755,19 +755,47 @@ function meData(p){
 }
 /* Eigener Trainingsplan der Spielerin: Dauer wählbar, Übungen aus der Auswahl des Trainerteams */
 const DAUERN=[15,30,45,60],ME_POOL=15;
-const exMin=b=>b===RUMPF?3:5;
+/* Geschätzte Minuten je Übung aus dem Umfang, inklusive Satzpausen und 30 s zum Wechseln.
+   Richtwerte: 3 s je Wiederholung, 45 s Satzpause (30 s bei Halteübungen, 2 min bei Blöcken in Minuten).
+   Bei Intervallen steht der Ablauf nur im Text, dort gelten feste Werte nach Name. */
+const EX_MIN={'Seilspring-Intervalle':8,'Intervalle 15 s / 15 s':11,'Pendelläufe 20 m':8,'Linienlauf (6 m – 9 m – Mitte)':9,'Tabata-Zirkel':5,
+  'Wurfserien auf Zeit':6,'Lauf-ABC':8,'Präventives Aufwärmprogramm':15,'Wiederholte Sprints (Repeated Sprints)':13,'Intervalllauf 30-15':12,
+  'Ergometer-Intervalle 4 × 4 min':40,'Rudergerät-Intervalle':25,'Laufband-HIIT 30/30':18,'4 × 4-Intervalllauf':40};
+function exMin(e){
+  if(EX_MIN[e.name])return EX_MIN[e.name];
+  const u=String(e.umfang||'').trim(),z=parseZeit(u),R='(?:\\d+\\s*[–-]\\s*)?(\\d+)';let s=0,m;
+  if(z)s=z.sets*z.sides*z.ms/1000+(z.sets-1)*(z.ms<60000?30:120);
+  else if(m=u.match(/^(\d+)\s*[×x]\s*max/i))s=m[1]*60+(m[1]-1)*60;
+  else if(m=u.match(new RegExp('^'+R+'\\s*[×x]\\s*'+R+'\\s*(m\\b|Stufen)','i')))s=m[1]*60;
+  else if(m=u.match(new RegExp('^'+R+'\\s*[×x]\\s*'+R,'i')))
+    s=m[1]*m[2]*(/Paare/i.test(u)?10:3)*(/je (Seite|Bein|Arm|Richtung)/i.test(u)?2:/je Form/i.test(u)?3:1)+(m[1]-1)*45;
+  else if(m=u.match(new RegExp('^'+R+'\\s*(?:[×x]|Runden|Durchg|Serien|Läufe|Würfe)','i'))){
+    const p=u.match(/(\d+)\s*min\s*Pause/i);s=m[1]*(/Würfe/i.test(u)?30:p?15+p[1]*60:45);}
+  else return e.bereich===RUMPF?3:5;
+  return Math.max(2,Math.ceil((s+30)/60));
+}
 function meBlocks(){
   const o=ui.me,D=o.dauer,warm=D<=15?3:D<=30?5:D<=45?7:8,cool=D<=15?2:D<=30?3:5;
   const pools=ME.pools||{},f=o.fokus!=='auto'&&pools[o.fokus]?(o.fokus===RUMPF?[]:[o.fokus]):meFokus();
   const pat=f.length>1?[f[0],RUMPF,f[1],f[0],f[1],RUMPF]:f.length?[f[0],RUMPF,f[0]]:[RUMPF];
   const fehlt=meFehlt();
   const q={};Object.keys(pools).forEach(b=>{q[b]=shuffled(pools[b].map(exByNr).filter(e=>e&&(o.ort==='alle'||e.ort===o.ort)&&(o.partner||!e.partner)&&matOk(e,fehlt)),ME.player.id+'|'+o.variante+'|'+b);});
-  let left=D-warm-cool,more=true;const blocks=[];
-  while(more){more=false;
-    for(const b of pat){const l=q[b],m=exMin(b);if(l&&l.length&&m<=left){blocks.push({b,e:l.shift(),min:m});left-=m;more=true;}}}
+  const time=D-warm-cool,tol=Math.max(2,D*.1),blocks=[];let left=time;
+  /* reihum je Bereich die erste Übung, die noch hineinpasst (höchstens max Minuten); endet, wenn aus den Bereichen main nichts mehr kommt */
+  const fill=(bs,max,main,extra)=>{for(let more=true;more;){more=false;
+    for(const b of bs){const l=q[b]||[],k=l.findIndex(e=>exMin(e)<=Math.min(left,max));if(k<0)continue;
+      const e=l.splice(k,1)[0],min=exMin(e);blocks.push({b,e,min,extra});left-=min;if(main.includes(b))more=true;}}};
+  const main=f.length?f:[RUMPF];
+  const rest=[...new Set([...(ME.fokusRang||[]),RUMPF,...Object.keys(pools)])].filter(b=>!main.includes(b)&&(b!==AUSDAUER||meAusdauer()));
+  /* erst nichts, was mehr als die halbe Übungszeit belegt, danach auch lange Einheiten; reichen die Schwerpunkte nicht, folgen die übrigen Bereiche */
+  const fillAll=()=>{if(left>tol)fill(pat,time,main);if(left>tol)fill(rest,time/2,rest,true);if(left>tol)fill(rest,time,rest,true);};
+  fill(pat,time/2,main);fillAll();
   const skip=swapSet('me'),taken=new Set(blocks.map(x=>x.e.nr));
-  blocks.forEach(x=>{if(!skip.has(String(x.e.nr)))return;const n=(q[x.b]||[]).find(e=>!taken.has(e.nr)&&!skip.has(String(e.nr)));if(n){taken.add(n.nr);x.e=n;}});
-  return {warm,cool,blocks,sum:D-left};
+  blocks.forEach(x=>{if(!skip.has(String(x.e.nr)))return;const n=(q[x.b]||[]).find(e=>!taken.has(e.nr)&&!skip.has(String(e.nr))&&exMin(e)<=x.min+left);
+    if(n){taken.add(n.nr);left+=x.min-exMin(n);x.e=n;x.min=exMin(n);}});
+  /* kürzere Tauschübungen können eine Lücke lassen: wieder auffüllen */
+  if(skip.size&&left>tol){Object.keys(q).forEach(b=>{q[b]=q[b].filter(e=>!taken.has(e.nr)&&!skip.has(String(e.nr)));});fill(pat,time/2,main);fillAll();}
+  return {warm,cool,blocks,sum:D-left,short:left>tol,extra:[...new Set(blocks.filter(x=>x.extra&&x.b!==RUMPF).map(x=>x.b))]};
 }
 /* Ausdauer in den Schwerpunkt-Einheiten (z. B. fürs Home-Workout abschaltbar), gespeichert im Gerät */
 const AUSDAUER=TESTS.find(t=>t.key==='shuttle').name;
@@ -815,12 +843,128 @@ function mePlan(){
     ${o.fokus==='auto'&&(ME.fokus||[]).includes(AUSDAUER)?`<label class="field">Ausdauer<span class="chk"><input type="checkbox" data-chg="meAusdauer"${meAusdauer()?' checked':''}>im Schwerpunkt</span></label>`:''}
     <div class="field">Übungen<button class="btn" data-act="meReroll">Andere Übungen</button></div>
   </div>
-  ${r.blocks.length?`
-  <div class="panel" style="margin-bottom:14px"><b>Aufwärmen, ${r.warm} min:</b> lockeres Einlaufen oder Hampelmänner, Armkreisen, Ausfallschritte, Skippings, ein paar kurze Antritte.</div>
+  ${r.blocks.length?`${r.short?`<div class="sync-warn">Nur ${r.sum} von ${o.dauer} Minuten: Für diese Auswahl gibt es zu wenig passende Übungen. Anderen Ort wählen, mehr Material anhaken oder Partnerübungen einbeziehen.</div>`:''}
+  ${r.extra.length?`<p class="hint">Für den Schwerpunkt gibt es nicht genug passende Übungen. Ergänzt aus: ${esc(r.extra.join(', '))}.</p>`:''}
+  ${twStartBtns()}
+  <div class="panel" style="margin-bottom:14px"><b>Aufwärmen, ${r.warm} min:</b> ${WARM_TXT}</div>
   <div class="exlist">${r.blocks.map((x,i)=>exCard(x.e,`<span>Zeit <b>≈ ${x.min} min</b></span><span>Bereich <b>${esc(x.b)}</b></span>`,'me')).join('')}</div>
-  <div class="panel" style="margin-top:14px"><b>Cool-down, ${r.cool} min:</b> locker auslaufen oder gehen, dann die beanspruchten Muskeln ruhig dehnen.</div>`
+  <div class="panel" style="margin-top:14px"><b>Cool-down, ${r.cool} min:</b> ${COOL_TXT}</div>`
   :'<div class="panel empty">Für diese Auswahl gibt es keine passenden Übungen. Anderen Ort wählen oder mehr Material anhaken.</div>'}
   ${PLAN_HINTS}`;
+}
+/* ---------- Trainingsmodus der Spielerin: ein Schritt je Bildschirm ----------
+   Countdown nur, wo die Zeit vorgegeben ist: Aufwärmen, Cool-down und Übungen wie „4 × 30 s“ (dort je Satz und Seite).
+   Übungen nach Wiederholungen, Metern oder Runden haben keinen Timer.
+   TW.end = Zeitpunkt, an dem der laufende Countdown endet (0 = pausiert), TW.left = Restzeit in ms beim Pausieren.
+   Gerechnet wird gegen die Uhr, damit der Timer auch nach einer Unterbrechung im Hintergrund stimmt.
+   Der Stand liegt im Gerät; ein unterbrochenes Training lässt sich so 12 Stunden lang fortsetzen. */
+const WARM_TXT='lockeres Einlaufen oder Hampelmänner, Armkreisen, Ausfallschritte, Skippings, ein paar kurze Antritte.';
+const COOL_TXT='locker auslaufen oder gehen, dann die beanspruchten Muskeln ruhig dehnen.';
+const upFirst=s=>s.charAt(0).toUpperCase()+s.slice(1);
+let TW=null,twTimer=0,twWake=null,twAudio=null;
+const twLeft=()=>TW.end?Math.max(0,TW.end-Date.now()):TW.left;
+const twClock=ms=>{const s=Math.ceil(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+const twName=s=>s.k==='warm'?'Aufwärmen':s.k==='cool'?'Cool-down':exByNr(s.nr).name;
+/* Zeitvorgabe eines Schritts: ms je Durchgang, Sätze, Seiten; null = Übung ohne Zeit.
+   Bei Spannen („2–3 × 6 min“, „15–20 min“) gilt die obere Satzzahl und die untere Dauer. */
+function parseZeit(u){
+  const m=String(u||'').match(/^\s*(?:(?:\d+\s*[–-]\s*)?(\d+)\s*[×x]\s*)?(\d+)(?:\s*[–-]\s*\d+)?\s*(s|sek|min)\b\.?(\s*je\s+(?:Seite|Bein|Arm))?/i);
+  return m&&+m[2]?{ms:+m[2]*(m[3].toLowerCase()==='min'?60000:1000),sets:+m[1]||1,sides:m[4]?2:1}:null;
+}
+const twZeit=s=>s.k==='ex'?parseZeit(exByNr(s.nr).umfang):{ms:s.min*60000,sets:1,sides:1};
+const twStepMs=s=>{const z=s&&twZeit(s);return z?z.ms:0;};
+function twSave(){try{
+  if(!TW||TW.i>=TW.steps.length)localStorage.removeItem('ld-me-training');
+  else localStorage.setItem('ld-me-training',JSON.stringify({code:ME.code,at:Date.now(),steps:TW.steps,i:TW.i,round:TW.round,left:twLeft(),active:twActive()}));}catch(e){}}
+function twSaved(){
+  let s=null;try{s=JSON.parse(localStorage.getItem('ld-me-training')||'null');}catch(e){}
+  return s&&s.code===ME.code&&Date.now()-s.at<12*3600e3&&Array.isArray(s.steps)&&s.steps[s.i]&&s.steps.every(x=>x.k!=='ex'||exByNr(x.nr))?s:null;
+}
+/* Dauer des Trainings: Zeit, in der der Trainingsmodus offen war */
+const twActive=()=>TW.active+Date.now()-TW.from;
+function twRun(){if(TW.left>0)TW.end=Date.now()+TW.left;}
+function twPause(){TW.left=twLeft();TW.end=0;}
+function twGo(i){TW.i=i;TW.end=0;TW.round=0;TW.left=twStepMs(TW.steps[i]);twSave();twRender();}
+function twOpen(state,run){
+  TW=Object.assign({from:Date.now(),end:0,active:0,round:0},state);
+  try{twAudio=twAudio||new (window.AudioContext||window.webkitAudioContext)();twAudio.resume();}catch(e){}
+  if(run)twRun();
+  const d=$('#train');if(!d.open){if(d.showModal)d.showModal();else d.setAttribute('open','');}
+  clearInterval(twTimer);twTimer=setInterval(twTick,200);
+  twSave();twRender();twAwake();
+}
+/* Bildschirm anlassen, solange der Trainingsmodus offen ist (falls das Gerät es unterstützt) */
+async function twAwake(){
+  if(!TW||!navigator.wakeLock||document.visibilityState!=='visible'||(twWake&&!twWake.released))return;
+  try{const w=await navigator.wakeLock.request('screen');if(TW)twWake=w;else w.release();}catch(e){}
+}
+function twClosed(){
+  if(!TW)return;
+  twPause();twSave();TW=null;clearInterval(twTimer);
+  if(twWake){twWake.release().catch(()=>{});twWake=null;}
+  $('#train').innerHTML='';render();
+}
+function twSignal(){
+  try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
+  try{const a=twAudio;[0,.3,.6].forEach(t=>{const o=a.createOscillator(),g=a.createGain(),s=a.currentTime+t;
+    o.frequency.value=880;g.gain.setValueAtTime(.4,s);g.gain.exponentialRampToValueAtTime(.001,s+.22);
+    o.connect(g).connect(a.destination);o.start(s);o.stop(s+.24);});}catch(e){}
+}
+function twTick(){
+  if(!TW||!TW.end)return;
+  if(TW.end&&twLeft()<=0){twPause();twSignal();twSave();}
+  twUpdate();
+}
+/* nur Uhr, Balken und Knopf aktualisieren, damit Scrollposition und Fokus bleiben */
+function twUpdate(){
+  const z=twZeit(TW.steps[TW.i]);if(!z)return;
+  const l=twLeft(),b=$('#twToggle'),over=l<=0,n=z.sets*z.sides,last=TW.round>=n-1;
+  const set=Math.floor(TW.round/z.sides)+1,side=TW.round%z.sides+1;
+  $('#twTime').textContent=twClock(l);
+  $('#twBar').style.transform=`scaleX(${Math.min(1,Math.max(0,1-l/z.ms))})`;
+  $('#train').classList.toggle('over',over);
+  const st=[z.sets>1?`Satz ${set} von ${z.sets}`:'',z.sides>1?'Seite '+side:'',over?(last?'Zeit ist um':'geschafft'):TW.end?'läuft':l<z.ms?'pausiert':''].filter(Boolean).join(', ');
+  if($('#twState').textContent!==st)$('#twState').textContent=st;
+  b.textContent=over?(last?'Nochmal':side<z.sides?'Andere Seite starten':`Satz ${set+1} starten`):TW.end?'Pause':l<z.ms?'Fortsetzen':'Start';
+  /* nach dem letzten Durchgang ist „Weiter“ der naechste Schritt */
+  b.classList.toggle('primary',!(over&&last));$('#twNext').classList.toggle('primary',over&&last);
+}
+function twRender(){
+  const d=$('#train'),n=TW.steps.length,s=TW.steps[TW.i];
+  if(!s){
+    d.classList.remove('over');
+    d.innerHTML=`<div class="tw-body tw-done"><h2>Geschafft!</h2>
+      <p>Training beendet, Dauer ${Math.max(1,Math.round(twActive()/60000))} min.</p>
+      <button class="btn primary" data-act="twClose" autofocus>Fertig</button></div>`;
+    $('.tw-done button').focus();return;
+  }
+  const z=twZeit(s),e=s.k==='ex'?exByNr(s.nr):null,next=TW.steps[TW.i+1];
+  const parts=e?String(e.text||'').split(/\s*\b\d\)\s+/).filter(Boolean):[];
+  d.innerHTML=`<div class="tw-head"><span>Schritt ${TW.i+1} von ${n}</span><button class="btn small" data-act="twClose">Schließen</button></div>
+  <div class="tw-body"><div class="tw-in">
+    <h2 id="twTitle" tabindex="-1">${esc(twName(s))}</h2>
+    ${e?`<div class="tw-facts"><b>${esc(e.umfang||'')}</b>${matGroups(e.material).length?`<span>Material: ${esc(e.material)}</span>`:''}${e.partner?'<span>Partnerübung</span>':''}</div>
+    ${cover(e)}
+    ${parts.length>1?`<ol>${parts.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`:`<p>${esc(e.text)}</p>`}
+    ${e.tipp?`<div class="tipp">${esc(e.tipp)}</div>`:''}
+    ${mediaHtml(e)}`
+    :`<p>${esc(upFirst(s.k==='warm'?WARM_TXT:COOL_TXT))}</p>`}
+  </div></div>
+  <div class="tw-foot">${z?'<div class="tw-bar"><i id="twBar"></i></div>':''}<div class="tw-in">
+    ${z?'<div class="tw-clock"><div id="twTime" role="timer"></div><div id="twState" role="status"></div></div>':''}
+    <div class="tw-btns${z?'':' two'}">
+      <button class="btn" data-act="twPrev"${TW.i?'':' disabled'}>Zurück</button>
+      ${z?'<button class="btn primary" data-act="twToggle" id="twToggle"></button>':''}
+      <button class="btn${z?'':' primary'}" data-act="twNext" id="twNext">${next?'Weiter':'Beenden'}</button>
+    </div>
+    <div class="tw-sub"><span>${next?'Danach: '+esc(twName(next)):'Letzter Schritt'}</span>${z&&z.ms>=60000?'<button class="btn ghost small" data-act="twPlus">+1 min</button>':''}</div>
+  </div></div>`;
+  d.classList.remove('over');twUpdate();$('#twTitle').focus();
+}
+function twStartBtns(){
+  const s=twSaved();
+  return `<div class="row no-print" style="margin-bottom:14px">${s?`<button class="btn primary tw-start" data-act="twResume">Training fortsetzen (Schritt ${s.i+1} von ${s.steps.length})</button><button class="btn" data-act="twStart">Neu starten</button>`
+    :'<button class="btn primary tw-start" data-act="twStart">Training starten</button>'}</div>`;
 }
 async function meSubmit(){
   const p=DB.players[0],upd={geb:p.geb||'',foto:p.foto||'',at:new Date().toISOString()};
@@ -1711,6 +1855,15 @@ const ACT={
   codeDel:a=>{const p=pById(a.dataset.v);if(!p||!confirm('Zugang für '+p.name+' entfernen?'))return;
     delete p.code;changed();ACT.closeMedia();render();},
   meStart:()=>showCodeForm(),
+  twStart:()=>{const r=meBlocks();if(!r.blocks.length)return;
+    const steps=[{k:'warm',min:r.warm},...r.blocks.map(x=>({k:'ex',nr:x.e.nr,min:x.min})),{k:'cool',min:r.cool}];
+    twOpen({steps,i:0,left:r.warm*60000},true);},
+  twResume:()=>{const s=twSaved();if(!s){render();return;}twOpen({steps:s.steps,i:s.i,round:s.round||0,left:s.left,active:s.active||0},false);},
+  twToggle:()=>{if(TW.end)twPause();else{if(TW.left<=0){const z=twZeit(TW.steps[TW.i]);TW.round=(TW.round+1)%(z.sets*z.sides);TW.left=z.ms;}twRun();}twSave();twUpdate();},
+  twPrev:()=>twGo(TW.i-1),
+  twNext:()=>twGo(TW.i+1),
+  twPlus:()=>{const run=!!TW.end||twLeft()<=0;twPause();TW.left+=60000;if(run)twRun();twSave();twUpdate();},
+  twClose:()=>{const d=$('#train');if(d.close)d.close();else{d.removeAttribute('open');twClosed();}},
   meDauer:a=>{ui.me.dauer=+a.dataset.v;render();},
   swapEx:a=>{const k=a.dataset.k,nr=String(a.dataset.nr),sk=swapSet(k);sk.add(nr);swapSave(k);render();
     if(document.querySelector(`[data-act="swapEx"][data-nr="${nr}"]`)){sk.delete(nr);swapSave(k);render();toast('Keine weitere passende Übung für diese Stelle.');}},
@@ -1720,7 +1873,7 @@ const ACT={
   meDelPhoto:()=>{if(!ME||!confirm('Foto entfernen?'))return;DB.players[0].foto='';meSubmit();},
   scoreInfo:(a,e)=>{e.preventDefault();const el=$('#scoreInfo');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},
   meNoInstall:()=>{try{localStorage.setItem('ld-me-noinstall','1');}catch(e){}const el=$('#meInstall');if(el)el.remove();},
-  meLogout:()=>{try{localStorage.removeItem('ld-me');localStorage.removeItem('ld-me-pending');}catch(e){}location.hash='';location.reload();},
+  meLogout:()=>{try{localStorage.removeItem('ld-me');localStorage.removeItem('ld-me-pending');localStorage.removeItem('ld-me-training');}catch(e){}location.hash='';location.reload();},
   connectHow:()=>{$('#bannerSlot').innerHTML='';go('daten');},
   welcomeOff:()=>{$('#bannerSlot').innerHTML='';try{localStorage.setItem('ld-welcome-off','1');}catch(e){}}
 };
@@ -1794,6 +1947,7 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('beforeunload',e=>{if(dirty){persist();e.preventDefault();e.returnValue='';}});
 /* Tablets beenden Apps im Hintergrund oft ohne beforeunload */
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&dirty)persist();
+  if(TW){if(document.visibilityState==='hidden')twSave();else twAwake();}
   if(document.visibilityState==='visible')syncNow();});
 window.addEventListener('online',()=>syncNow());
 window.addEventListener('offline',()=>{if(SYNC.team)setSync('offline');});
@@ -1914,4 +2068,5 @@ async function bootPlayer(){
     showCodeForm();return true;}
   return false;
 }
+$('#train').addEventListener('close',twClosed);
 boot();

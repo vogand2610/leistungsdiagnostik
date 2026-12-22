@@ -390,3 +390,41 @@ input.c1{background:var(--c1);color:var(--c1t)}input.c2{background:var(--c2);col
 /* QR-Code im Zugangsdialog */
 .qrwrap{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
 .qr{width:170px;height:170px;flex:none;border-radius:6px;border:1px solid var(--line)}
+
+
+/* Trainingsmodus der Spielerin: Vollbild, Uhr und Knoepfe bleiben unten stehen */
+dialog#train{border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;background:var(--bg);color:var(--ink);overscroll-behavior:contain}
+dialog#train[open]{display:flex;flex-direction:column}
+dialog#train::backdrop{overflow:hidden;overscroll-behavior:contain}
+.tw-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;color:var(--muted)}
+.tw-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 16px 20px}
+.tw-in{max-width:720px;margin:0 auto}
+.tw-body h2{font-size:34px;font-weight:800;outline:none}
+.tw-body p,.tw-body ol{font-size:18px;margin:14px 0}
+.tw-body ol{padding-left:24px}.tw-body li{margin:8px 0}
+.tw-facts{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:6px 0 12px;color:var(--muted)}
+.tw-facts b{font-family:var(--cond);font-size:28px;color:var(--ink)}
+.tw-body .cover{border:0;padding:0;background:none;display:block;width:100%;cursor:zoom-in}
+.tw-body .cover img{display:block;width:100%;max-height:34vh;object-fit:contain;border-radius:8px}
+.tw-body .tipp{border-left:4px solid #FFCE00;padding:2px 0 2px 10px;margin:0 0 14px}
+.tw-foot{background:var(--surface);border-top:1px solid var(--line);flex:none;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+.tw-foot .tw-in{padding:6px 0 0;width:calc(100% - 32px)}
+.tw-btns.two{grid-template-columns:1fr 2.5fr}
+.tw-bar{height:6px;background:var(--sunk);overflow:hidden}
+.tw-bar i{display:block;height:100%;background:var(--gold);transform-origin:left;transform:scaleX(0)}
+.tw-clock{display:flex;align-items:baseline;justify-content:center;gap:12px;color:var(--muted)}
+#twTime{font:800 72px/1.05 var(--cond);font-variant-numeric:tabular-nums;color:var(--ink)}
+#train.over #twTime,#train.over #twState{color:var(--warn)}
+.tw-btns{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:10px;margin:6px 0}
+.tw-btns .btn{min-height:54px;padding:8px 6px;font-size:18px;font-weight:600}
+.tw-sub{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
+.tw-sub span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tw-sub .btn{flex:none;min-height:36px}
+.tw-done{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.tw-done .btn,.tw-start{min-height:48px;padding:8px 24px;font-size:18px}
+/* Handy im Querformat: Uhr und Knoepfe nebeneinander */
+@media (max-height:480px){
+  .tw-foot .tw-in{max-width:none;display:flex;gap:12px;align-items:center}
+  #twTime{font-size:44px}.tw-btns{flex:1}.tw-btns .btn{min-height:44px}.tw-sub span{display:none}
+  .tw-head{padding-top:calc(4px + env(safe-area-inset-top,0px));padding-bottom:4px}
+}
