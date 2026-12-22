@@ -2230,7 +2230,7 @@ async function openShare(code){
   let w,cached=null;
   try{cached=JSON.parse(localStorage.getItem('ld-me')||'null');}catch(e){}
   try{w=await cloud.getShare(await lookupOf(c));
-    if(!w){try{localStorage.removeItem('ld-me');}catch(e){}return false;}
+    if(!w){if(cached&&cached.code===c)try{localStorage.removeItem('ld-me');}catch(e){}return false;}
     try{localStorage.setItem('ld-me',JSON.stringify({code:c,w}));}catch(e){}}
   catch(e){console.error(e);if(!cached||cached.code!==c)throw e;w=cached.w;}
   ME=await openWith(await shareKey(c),w);ME.code=c;
@@ -2246,24 +2246,32 @@ async function openShare(code){
   if(meQueue().length)meSend();
   return true;
 }
-function showCodeForm(msg){
+function showCodeForm(msg,code){
   document.body.classList.add('locked','player');$('#bannerSlot').innerHTML='';$('#hintSlot').innerHTML='';
   $('#view').innerHTML=`<form class="lockbox panel" id="codeForm">
     <h2>Meine Werte</h2><p class="muted">Gib den Zugangscode ein, den du von deinem Trainerteam bekommen hast.</p>
-    <input id="meCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" aria-label="Zugangscode">
+    <input id="meCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" aria-label="Zugangscode" value="${esc(code||'')}">
     <button class="btn primary" style="width:100%">Öffnen</button>
     <p class="hint" id="codeMsg" style="min-height:1.4em">${esc(msg||'')}</p>
     <button type="button" class="btn ghost small" data-act="meLogout">Zurück</button></form>`;
   $('#meCode').focus();
   $('#codeForm').addEventListener('submit',async ev=>{ev.preventDefault();$('#codeMsg').textContent='Wird geladen …';
-    try{if(!(await openShare($('#meCode').value)))$('#codeMsg').textContent='Code unbekannt oder nicht mehr gültig.';}
+    /* auch der ganze Link darf eingefügt werden */
+    const v=$('#meCode').value.trim(),lm=v.match(/#s=([A-Za-z0-9-]+)/);
+    try{if(!(await openShare(lm?lm[1]:v)))$('#codeMsg').textContent='Code unbekannt oder nicht mehr gültig.';}
     catch(e){$('#codeMsg').textContent=navigator.onLine?'Code unbekannt oder nicht mehr gültig.':'Keine Internetverbindung.';}});
 }
+const LINK_RE=/^#s=([A-Za-z0-9-]+)/;
+/* Link geöffnet, während die App in diesem Tab schon läuft: der Browser ändert dann nur die Adresse, ohne neu zu laden */
+window.addEventListener('hashchange',async()=>{if(!LINK_RE.test(location.hash))return;await persist();location.reload();});
 async function bootPlayer(){
-  const hm=location.hash.match(/^#s=([A-Za-z0-9-]+)/);
-  if(hm){history.replaceState(null,'',location.pathname+location.search);
-    try{if(await openShare(hm[1]))return true;}catch(e){}
-    showCodeForm('Code unbekannt oder nicht mehr gültig.');return true;}
+  const hm=location.hash.match(LINK_RE);
+  if(hm){
+    /* den Code erst danach aus der Adresse nehmen: lädt ein App-Update die Seite währenddessen neu, geht er sonst verloren */
+    const clean=()=>history.replaceState(null,'',location.pathname+location.search);
+    try{if(await openShare(hm[1])){clean();return true;}}
+    catch(e){console.error(e);showCodeForm('Der Zugang ließ sich nicht laden. Bitte Internetverbindung prüfen und auf „Öffnen“ tippen.',hm[1]);clean();return true;}
+    showCodeForm('Code unbekannt oder nicht mehr gültig.',hm[1]);clean();return true;}
   let me=null;try{me=JSON.parse(localStorage.getItem('ld-me')||'null');}catch(e){}
   if(me&&me.code){try{if(await openShare(me.code))return true;}catch(e){}
     showCodeForm();return true;}
