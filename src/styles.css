@@ -415,6 +415,14 @@ dialog#train::backdrop{overflow:hidden;overscroll-behavior:contain}
 .tw-clock{display:flex;align-items:baseline;justify-content:center;gap:12px;color:var(--muted)}
 #twTime{font:800 72px/1.05 var(--cond);font-variant-numeric:tabular-nums;color:var(--ink)}
 #train.over #twTime,#train.over #twState{color:var(--warn)}
+.tw-phase{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:6px}
+.tw-phase b{font:800 34px/1.1 var(--cond)}
+.tw-phase span{font-size:15px;min-height:1.45em;color:var(--muted)}
+/* Intervalle: Uebungsphase gelb, Erholung neutral, damit der Wechsel auch aus der Entfernung auffaellt */
+#train.work .tw-foot{background:#FFCE00;border-color:#FFCE00}
+#train.work :is(#twPhase,#twTime,#twThen,#twState,.tw-sub){color:#111418}
+#train.work .tw-bar{background:rgba(0,0,0,.15)}#train.work .tw-bar i{background:#111418}
+#train.work .btn.primary{background:#111418;border-color:#111418;color:#fff}
 .tw-btns{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:10px;margin:6px 0}
 .tw-btns .btn{min-height:54px;padding:8px 6px;font-size:18px;font-weight:600}
 .tw-sub{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
@@ -425,6 +433,38 @@ dialog#train::backdrop{overflow:hidden;overscroll-behavior:contain}
 /* Handy im Querformat: Uhr und Knoepfe nebeneinander */
 @media (max-height:480px){
   .tw-foot .tw-in{max-width:none;display:flex;gap:12px;align-items:center}
+  .tw-phase{padding:0;max-width:26vw}.tw-phase b{font-size:22px}.tw-phase span{font-size:12px}
   #twTime{font-size:44px}.tw-btns{flex:1}.tw-btns .btn{min-height:44px}.tw-sub span{display:none}
   .tw-head{padding-top:calc(4px + env(safe-area-inset-top,0px));padding-bottom:4px}
 }
+
+/* Bewegte Uebungsfiguren (src/figuren.js) */
+.figs{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;justify-content:center;background:var(--sunk);border-radius:8px;padding:8px}
+.fig{margin:0;flex:0 1 calc(var(--w)*1.35px);min-width:0;transition:opacity .2s}
+.figs.multi .fig{flex:1 1 calc(var(--w)*.6px);max-width:calc(var(--w)*1.1px)}
+.fig svg{display:block;width:100%;height:auto;max-height:200px}
+.fig figcaption{font-size:13px;font-weight:600;text-align:center;color:var(--muted);line-height:1.25}
+.figs:not(.multi) figcaption{display:none}
+.fig :is(path,rect,ellipse,circle){stroke-linecap:round;stroke-linejoin:round}
+.fig path{fill:none}
+.fig{--fi:var(--ink);--tri:#12977F}.fig .pt{--fi:var(--cmp);--tri:color-mix(in srgb,var(--cmp) 62%,#000)}
+.fig .nr,.fig .far{stroke:var(--fi);stroke-width:6.5}.fig .th{stroke-width:10}.fig .sn{stroke-width:7.5}.fig .so{stroke-width:6.5}
+.fig .tr{stroke:var(--tri);stroke-width:15}.fig .tf{fill:var(--tri);stroke:var(--tri);stroke-width:8}.fig .nk{stroke:var(--fi);stroke-width:6}.fig .hd{fill:var(--fi)}
+.fig .far{stroke:color-mix(in srgb,var(--fi) 48%,var(--sunk))}.fig .rp2{fill:var(--cmp)}
+.fig .fr .far{stroke:var(--fi)}
+.fig :is(.gr,.gl){stroke:var(--line);stroke-width:2.5}.fig .go{stroke-dasharray:28 12}
+.fig .gl{stroke:color-mix(in srgb,var(--muted) 55%,var(--sunk))}
+.fig .fl{fill:var(--surface);stroke:var(--line);stroke-width:2}
+.fig .bx{fill:color-mix(in srgb,var(--muted) 38%,var(--sunk))}
+.fig .st{stroke:var(--muted);stroke-width:3.5}
+.fig .bd{stroke:var(--c5);stroke-width:2.5}.fig .rp{stroke-width:2}
+.fig .ball{fill:var(--gold);stroke:#8a6900;stroke-width:1}
+.fig .wt{fill:var(--c5)}.fig .pl{fill:none;stroke:var(--c5);stroke-width:4}
+.fig .wh{fill:none;stroke:color-mix(in srgb,var(--muted) 65%,var(--sunk));stroke-width:3}
+.fig .cn{fill:#F07A1A}.fig .ho{fill:none;stroke:var(--gold);stroke-width:3}
+.fig .wy{stroke:var(--muted);stroke-width:1.8;stroke-dasharray:2 6}.fig .ru{fill:#12977F}
+.fig text{font:600 11px var(--body);fill:var(--muted);text-anchor:middle}
+.fig.dim{opacity:.28}
+.ex>.figs{margin-bottom:2px}.blk .figs,.media-edit .figs{max-width:420px;margin-top:6px}
+.tw-body .fig svg{max-height:32vh}.tw-body .figs.multi .fig svg{max-height:20vh}
+@media print{.fig svg{max-height:110px}}

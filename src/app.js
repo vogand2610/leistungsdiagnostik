@@ -3,6 +3,7 @@ import {localStore} from './store.js';
 import {readLegacyHtml} from './legacy.js';
 import {cloud,cloudConfigured} from './cloud.js';
 import qrcode from 'qrcode-generator';
+import {figuren,figHtml,figWatch} from './figuren.js';
 
 const TESTS=[
   {key:'sprung', name:'Standweitsprung', short:'Sprung', unit:'cm', dir:1, w:.20, area:'Sprungkraft'},
@@ -440,7 +441,7 @@ function render(){
   $('#printHead').innerHTML=`${logosHtml()}<div><h1>${esc(ttl)}</h1><div>${esc(subtitle())}${subtitle()?', ':''}Stand ${new Date().toLocaleDateString('de-DE')}</div></div>`;
   $('#view').innerHTML=VIEWS[ui.tab]();
   if(ui.tab==='testtag')refreshTTFeedback();
-  fitList();
+  fitList();figWatch();
 }
 function go(tab,pid){ui.tab=tab;if(pid)ui.pid=pid;render();window.scrollTo(0,0);}
 function jahrgaenge(){return [...new Set(DB.players.map(p=>p.jahrgang).filter(Boolean))].sort();}
@@ -758,19 +759,53 @@ const DAUERN=[15,30,45,60],ME_POOL=15;
 /* Geschätzte Minuten je Übung aus dem Umfang, inklusive Satzpausen und 30 s zum Wechseln.
    Richtwerte: 3 s je Wiederholung, 45 s Satzpause (30 s bei Halteübungen, 2 min bei Blöcken in Minuten).
    Bei Intervallen steht der Ablauf nur im Text, dort gelten feste Werte nach Name. */
-const EX_MIN={'Seilspring-Intervalle':8,'Intervalle 15 s / 15 s':11,'Pendelläufe 20 m':8,'Linienlauf (6 m – 9 m – Mitte)':9,'Tabata-Zirkel':5,
-  'Wurfserien auf Zeit':6,'Lauf-ABC':8,'Präventives Aufwärmprogramm':15,'Wiederholte Sprints (Repeated Sprints)':13,'Intervalllauf 30-15':12,
-  'Ergometer-Intervalle 4 × 4 min':40,'Rudergerät-Intervalle':25,'Laufband-HIIT 30/30':18,'4 × 4-Intervalllauf':40};
+const EX_MIN={'Pendelläufe 20 m':8,'Linienlauf (6 m – 9 m – Mitte)':9,'Wurfserien auf Zeit':6,'Lauf-ABC':8,'Präventives Aufwärmprogramm':15,
+  'Wiederholte Sprints (Repeated Sprints)':13,'Wiederholungsläufe 200 m':18,'Shuttle-Run-Simulation in Teilstrecken':12};
+/* Intervalle laufen im Trainingsmodus von allein durch. Phasen: [Ansage, Sekunden, 1 = Erholung];
+   r = Runden, s = Serien, p = Serienpause in s, ein = Einlaufen in s. Der Ablauf entspricht dem Übungstext. */
+const PAUSE=['Pause',10,1],stationen=(l,arbeit,wechsel)=>l.flatMap(n=>[[n,arbeit],['Wechsel',wechsel,1]]);
+const INTERVALLE={
+  'Seilspring-Intervalle':{r:8,ph:[['Seilspringen',45],['Pause',15,1]]},
+  'Intervalle 15 s / 15 s':{r:8,s:2,p:180,ph:[['Schnell laufen',15],['Locker traben',15,1]]},
+  'Tabata-Zirkel':{r:2,ph:['Hampelmann','Skippings','Mountain Climber','Kniebeuge'].flatMap(n=>[[n,20],PAUSE])},
+  'Intervalllauf 30-15':{r:6,s:2,p:180,ph:[['Laufen',30],['Gehen',15,1]]},
+  'Ergometer-Intervalle 4 × 4 min':{r:4,ein:600,ph:[['Hohe Intensität',240],['Ganz locker',180,1]]},
+  'Rudergerät-Intervalle':{r:10,ein:300,ph:[['Zügig rudern',60],['Locker rudern',60,1]]},
+  'Laufband-HIIT 30/30':{r:12,ein:300,ph:[['Schnell laufen',30],['Gehen',30,1]]},
+  '4 × 4-Intervalllauf':{r:4,ein:600,ph:[['Schnell laufen',240],['Locker traben',180,1]]},
+  'Hampelmann-Burpee-Intervalle':{r:8,ph:[['Hampelmann',20],['Burpees',10],['Locker gehen',30,1]]},
+  'Ausdauerzirkel mit Ball':{r:2,ph:stationen(['Prellen im Slalom','Pass gegen die Wand','Hopserlauf','Prellen mit schwacher Hand'],60,30)},
+  'Treppensteiger-Intervalle':{r:8,ein:300,ph:[['Zügig',60],['Locker',60,1]]},
+  'Kraftausdauer-Zirkel an Geräten':{r:3,ph:stationen(['Beinpresse','Latzug','Brustpresse','Rudern','Ausfallschritte','Plank'],40,20)},
+  'Abwehr-Intervalle vor und zurück':{r:6,s:2,p:60,ph:[['Abwehrbewegung',30],['Pause',30,1]]},
+  'Extensive Intervalle 6 × 3 min':{r:6,ph:[['Zügig laufen',180],['Locker traben',90,1]]},
+  'Wechselsprint-Intervalle 10/20':{r:10,s:2,p:180,ph:[['Sprint',10],['Locker traben',20,1]]},
+  'Schattenlauf-Intervalle':{r:8,ph:[['Schattenlauf',30],['Pause, Rollen tauschen',30,1]]}};
+/* Liste aller Phasen einer Übung oder null. Eigene Übungen: Umfang „8 × 20 s / 10 s“ = 8 Runden, 20 s Übung, 10 s Pause */
+function intervall(e){
+  let d=INTERVALLE[e.name];
+  if(!d){const m=String(e.umfang||'').match(/^\s*(\d+)\s*[×x]\s*(\d+)\s*s?\s*\/\s*(\d+)\s*s(?:\s*Pause)?\s*$/i);
+    if(!m||!+m[1]||!+m[2]||!+m[3])return null;d={r:+m[1],ph:[['Los',+m[2]],['Pause',+m[3],1]]};}
+  const out=[d.ein?{l:'Locker beginnen',ms:d.ein*1000,rest:1,info:''}:{l:'Bereit machen',ms:10000,rest:1,info:''}],S=d.s||1;
+  for(let s=1;s<=S;s++){
+    for(let r=1;r<=d.r;r++)d.ph.forEach(([l,sec,rest],i)=>{
+      if(rest&&r===d.r&&i===d.ph.length-1)return; /* keine Pause am Ende */
+      out.push({l,ms:sec*1000,rest,info:(S>1?`Serie ${s} von ${S}, `:'')+`Runde ${r} von ${d.r}`});});
+    if(s<S)out.push({l:'Serienpause',ms:d.p*1000,rest:1,info:`Serie ${s} von ${S} geschafft`});
+  }
+  return out;
+}
 function exMin(e){
   if(EX_MIN[e.name])return EX_MIN[e.name];
+  const iv=intervall(e);if(iv)return Math.ceil(iv.reduce((s,x)=>s+x.ms,30000)/60000);
   const u=String(e.umfang||'').trim(),z=parseZeit(u),R='(?:\\d+\\s*[–-]\\s*)?(\\d+)';let s=0,m;
   if(z)s=z.sets*z.sides*z.ms/1000+(z.sets-1)*(z.ms<60000?30:120);
   else if(m=u.match(/^(\d+)\s*[×x]\s*max/i))s=m[1]*60+(m[1]-1)*60;
   else if(m=u.match(new RegExp('^'+R+'\\s*[×x]\\s*'+R+'\\s*(m\\b|Stufen)','i')))s=m[1]*60;
   else if(m=u.match(new RegExp('^'+R+'\\s*[×x]\\s*'+R,'i')))
-    s=m[1]*m[2]*(/Paare/i.test(u)?10:3)*(/je (Seite|Bein|Arm|Richtung)/i.test(u)?2:/je Form/i.test(u)?3:1)+(m[1]-1)*45;
-  else if(m=u.match(new RegExp('^'+R+'\\s*(?:[×x]|Runden|Durchg|Serien|Läufe|Würfe)','i'))){
-    const p=u.match(/(\d+)\s*min\s*Pause/i);s=m[1]*(/Würfe/i.test(u)?30:p?15+p[1]*60:45);}
+    s=m[1]*m[2]*(/Paare/i.test(u)?10:/Runden|Läufe/i.test(u)?30:3)*(/je (Seite|Bein|Arm|Richtung)/i.test(u)?2:/je Form/i.test(u)?3:1)+(m[1]-1)*45;
+  else if(m=u.match(new RegExp('^'+R+'\\s*(?:[×x]|Runden|Durchg|Serien|Läufe|Würfe|Starts|Sprünge|Wechsel)','i'))){
+    const p=u.match(/(\d+)\s*min\s*Pause/i);s=m[1]*(/Würfe|Sprünge/i.test(u)?30:p?15+p[1]*60:45);}
   else return e.bereich===RUMPF?3:5;
   return Math.max(2,Math.ceil((s+30)/60));
 }
@@ -854,6 +889,7 @@ function mePlan(){
 }
 /* ---------- Trainingsmodus der Spielerin: ein Schritt je Bildschirm ----------
    Countdown nur, wo die Zeit vorgegeben ist: Aufwärmen, Cool-down und Übungen wie „4 × 30 s“ (dort je Satz und Seite).
+   Intervalle (INTERVALLE) laufen ab dem Start von allein durch alle Phasen, jeder Wechsel mit Ton.
    Übungen nach Wiederholungen, Metern oder Runden haben keinen Timer.
    TW.end = Zeitpunkt, an dem der laufende Countdown endet (0 = pausiert), TW.left = Restzeit in ms beim Pausieren.
    Gerechnet wird gegen die Uhr, damit der Timer auch nach einer Unterbrechung im Hintergrund stimmt.
@@ -871,7 +907,10 @@ function parseZeit(u){
   const m=String(u||'').match(/^\s*(?:(?:\d+\s*[–-]\s*)?(\d+)\s*[×x]\s*)?(\d+)(?:\s*[–-]\s*\d+)?\s*(s|sek|min)\b\.?(\s*je\s+(?:Seite|Bein|Arm))?/i);
   return m&&+m[2]?{ms:+m[2]*(m[3].toLowerCase()==='min'?60000:1000),sets:+m[1]||1,sides:m[4]?2:1}:null;
 }
-const twZeit=s=>s.k==='ex'?parseZeit(exByNr(s.nr).umfang):{ms:s.min*60000,sets:1,sides:1};
+function twZeit(s){
+  if(s.k!=='ex')return {ms:s.min*60000,sets:1,sides:1};
+  const e=exByNr(s.nr),iv=intervall(e);return iv?{iv,ms:iv[0].ms}:parseZeit(e.umfang);
+}
 const twStepMs=s=>{const z=s&&twZeit(s);return z?z.ms:0;};
 function twSave(){try{
   if(!TW||TW.i>=TW.steps.length)localStorage.removeItem('ld-me-training');
@@ -904,21 +943,39 @@ function twClosed(){
   if(twWake){twWake.release().catch(()=>{});twWake=null;}
   $('#train').innerHTML='';render();
 }
-function twSignal(){
-  try{if(navigator.vibrate)navigator.vibrate([300,150,300]);}catch(e){}
-  try{const a=twAudio;[0,.3,.6].forEach(t=>{const o=a.createOscillator(),g=a.createGain(),s=a.currentTime+t;
-    o.frequency.value=880;g.gain.setValueAtTime(.4,s);g.gain.exponentialRampToValueAtTime(.001,s+.22);
-    o.connect(g).connect(a.destination);o.start(s);o.stop(s+.24);});}catch(e){}
-}
+/* Töne: [Frequenz, Beginn in s, Dauer in s] */
+function twTone(list){try{const a=twAudio;list.forEach(([f,t,d])=>{const o=a.createOscillator(),g=a.createGain(),s=a.currentTime+t;
+  o.frequency.value=f;g.gain.setValueAtTime(.4,s);g.gain.setValueAtTime(.4,s+d*.7);g.gain.exponentialRampToValueAtTime(.001,s+d);
+  o.connect(g).connect(a.destination);o.start(s);o.stop(s+d+.02);});}catch(e){}}
+function twVibrate(p){try{if(navigator.vibrate)navigator.vibrate(p);}catch(e){}}
+function twSignal(){twVibrate([300,150,300]);twTone([[880,0,.22],[880,.3,.22],[880,.6,.22]]);}
 function twTick(){
   if(!TW||!TW.end)return;
-  if(TW.end&&twLeft()<=0){twPause();twSignal();twSave();}
+  const iv=twZeit(TW.steps[TW.i]).iv;let now=null;
+  /* nächste Phase; nach einer Unterbrechung im Hintergrund ggf. mehrere, ohne dass die Uhr verrutscht */
+  while(iv&&TW.end<=Date.now()&&iv[TW.round+1]){TW.round++;now=iv[TW.round];TW.end+=now.ms;}
+  if(twLeft()<=0){twPause();twSignal();twSave();}
+  else if(now){twVibrate(now.rest?200:[200,100,200]);twTone([[now.rest?440:1175,0,.6]]);twSave();}
+  /* die letzten drei Sekunden kurz anzählen */
+  else{const s=Math.ceil(twLeft()/1000);if(s<=3&&s!==TW.tick)twTone([[700,0,.09]]);TW.tick=s;}
   twUpdate();
 }
 /* nur Uhr, Balken und Knopf aktualisieren, damit Scrollposition und Fokus bleiben */
 function twUpdate(){
   const z=twZeit(TW.steps[TW.i]);if(!z)return;
-  const l=twLeft(),b=$('#twToggle'),over=l<=0,n=z.sets*z.sides,last=TW.round>=n-1;
+  const l=twLeft(),b=$('#twToggle'),over=l<=0;
+  if(z.iv){
+    const p=z.iv[TW.round],nx=z.iv[TW.round+1],ph=over?'Geschafft!':p.l,st=over?'':[p.info,TW.end?'':TW.round||l<p.ms?'pausiert':''].filter(Boolean).join(', ');
+    $('#twTime').textContent=twClock(l);$('#twBar').style.transform=`scaleX(${Math.min(1,Math.max(0,1-l/p.ms))})`;
+    if($('#twPhase').textContent!==ph)$('#twPhase').textContent=ph;
+    if($('#twState').textContent!==st)$('#twState').textContent=st;
+    $('#twThen').textContent=!over&&nx?'Gleich: '+nx.l:'';
+    twFig(over?'':p.l,!over&&nx?nx.l:'');
+    $('#train').classList.toggle('rest',!over&&!!p.rest);$('#train').classList.toggle('work',!over&&!p.rest);
+    b.textContent=over?'Nochmal':TW.end?'Pause':TW.round||l<p.ms?'Fortsetzen':'Start';
+    b.classList.toggle('primary',!over);$('#twNext').classList.toggle('primary',over);return;
+  }
+  const n=z.sets*z.sides,last=TW.round>=n-1;
   const set=Math.floor(TW.round/z.sides)+1,side=TW.round%z.sides+1;
   $('#twTime').textContent=twClock(l);
   $('#twBar').style.transform=`scaleX(${Math.min(1,Math.max(0,1-l/z.ms))})`;
@@ -929,10 +986,15 @@ function twUpdate(){
   /* nach dem letzten Durchgang ist „Weiter“ der naechste Schritt */
   b.classList.toggle('primary',!(over&&last));$('#twNext').classList.toggle('primary',over&&last);
 }
+/* bei mehreren Figuren die der laufenden Phase hervorheben, in der Pause schon die nächste */
+function twFig(now,next){
+  const l=[...document.querySelectorAll('#train .multi .fig')],k=[now,next].find(n=>n&&l.some(f=>f.dataset.n===n));
+  l.forEach(f=>f.classList.toggle('dim',!!k&&f.dataset.n!==k));
+}
 function twRender(){
   const d=$('#train'),n=TW.steps.length,s=TW.steps[TW.i];
   if(!s){
-    d.classList.remove('over');
+    d.classList.remove('over','rest','work');
     d.innerHTML=`<div class="tw-body tw-done"><h2>Geschafft!</h2>
       <p>Training beendet, Dauer ${Math.max(1,Math.round(twActive()/60000))} min.</p>
       <button class="btn primary" data-act="twClose" autofocus>Fertig</button></div>`;
@@ -948,18 +1010,19 @@ function twRender(){
     ${parts.length>1?`<ol>${parts.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`:`<p>${esc(e.text)}</p>`}
     ${e.tipp?`<div class="tipp">${esc(e.tipp)}</div>`:''}
     ${mediaHtml(e)}`
-    :`<p>${esc(upFirst(s.k==='warm'?WARM_TXT:COOL_TXT))}</p>`}
+    :`${figHtml(s.k==='warm'?'jog:Einlaufen,jack,armcircle,lungestep,skip,sprint:Kurze Antritte':'jog:Auslaufen,walk,calfwall,hipflexor')}<p>${esc(upFirst(s.k==='warm'?WARM_TXT:COOL_TXT))}</p>`}
   </div></div>
   <div class="tw-foot">${z?'<div class="tw-bar"><i id="twBar"></i></div>':''}<div class="tw-in">
+    ${z&&z.iv?'<div class="tw-phase"><b id="twPhase" role="status"></b><span id="twThen"></span></div>':''}
     ${z?'<div class="tw-clock"><div id="twTime" role="timer"></div><div id="twState" role="status"></div></div>':''}
     <div class="tw-btns${z?'':' two'}">
       <button class="btn" data-act="twPrev"${TW.i?'':' disabled'}>Zurück</button>
       ${z?'<button class="btn primary" data-act="twToggle" id="twToggle"></button>':''}
       <button class="btn${z?'':' primary'}" data-act="twNext" id="twNext">${next?'Weiter':'Beenden'}</button>
     </div>
-    <div class="tw-sub"><span>${next?'Danach: '+esc(twName(next)):'Letzter Schritt'}</span>${z&&z.ms>=60000?'<button class="btn ghost small" data-act="twPlus">+1 min</button>':''}</div>
+    <div class="tw-sub"><span>${next?'Danach: '+esc(twName(next)):'Letzter Schritt'}</span>${z&&!z.iv&&z.ms>=60000?'<button class="btn ghost small" data-act="twPlus">+1 min</button>':''}</div>
   </div></div>`;
-  d.classList.remove('over');twUpdate();$('#twTitle').focus();
+  d.classList.remove('over','rest','work');twUpdate();$('#twTitle').focus();figWatch();
 }
 function twStartBtns(){
   const s=twSaved();
@@ -1193,7 +1256,8 @@ function mediaHtml(e){
     :`<button class="vbtn" data-act="showVid" data-nr="${e.nr}" data-i="${i}">${esc(v.titel||'Video')}</button>`).join('')}</div>`:'';
   return gal+vid;
 }
-function cover(e){const b=(e.bilder||[])[0];return b?`<button class="cover" data-act="showImg" data-nr="${e.nr}" data-i="0" aria-label="Bild vergrößern"><img src="${esc(b)}" alt=""></button>`:'';}
+/* Bild der Übung; ohne eigenes Bild die bewegte Figur aus figuren.js */
+function cover(e){const b=(e.bilder||[])[0];return b?`<button class="cover" data-act="showImg" data-nr="${e.nr}" data-i="0" aria-label="Bild vergrößern"><img src="${esc(b)}" alt=""></button>`:figuren(e);}
 function exCard(e,extra,sw){
   return `<article class="ex">
     ${cover(e)}
@@ -1366,7 +1430,7 @@ function renderTeamProg(){
       <div><h4>${esc(b.e.name)}</h4><p>${esc(b.e.text)}</p>
         <p class="hint">Umfang: <b>${esc(b.umfang)}</b>. Pause: ${esc(b.pause)}. Material: ${esc(b.e.material||'–')}. Ort: ${esc(b.e.ort)}.</p>
         ${b.e.tipp?`<div class="tipp" style="font-size:14px;border-left:4px solid #FFCE00;padding-left:10px">${esc(b.e.tipp)}</div>`:''}
-        ${(b.e.bilder||[]).length?`<div class="gal" style="margin-top:6px">${b.e.bilder.map((x,i)=>`<button data-act="showImg" data-nr="${b.e.nr}" data-i="${i}" aria-label="Bild vergrößern"><img src="${esc(x)}" alt=""></button>`).join('')}</div>`:''}
+        ${(b.e.bilder||[]).length?`<div class="gal" style="margin-top:6px">${b.e.bilder.map((x,i)=>`<button data-act="showImg" data-nr="${b.e.nr}" data-i="${i}" aria-label="Bild vergrößern"><img src="${esc(x)}" alt=""></button>`).join('')}</div>`:figuren(b.e)}
         ${(b.e.videos||[]).length?`<div style="margin-top:6px">${mediaHtml({nr:b.e.nr,videos:b.e.videos})}</div>`:''}
         <div style="margin-top:6px">${swapBtn(tpKey,b.e.nr)}</div></div>
       <div class="tm">${b.min}′</div></div>`).join('')}
@@ -1441,7 +1505,8 @@ function libEdit(e){
     ${inp('umfang','Umfang')}${inp('material','Material')}${inp('tipp','Coaching-Tipp','wide')}
     <div class="media-edit">
       <div><b>Bilder</b> ${ro?'':'<span class="hint">das erste Bild erscheint groß im Trainingsplan</span>'}</div>
-      <div class="thumbs">${bs.map((b,i)=>`<div class="th"><img src="${esc(b)}" alt="Bild ${i+1}">${ro?'':`<button data-act="exImgDel" data-v="${e.nr}" data-i="${i}" aria-label="Bild ${i+1} entfernen">×</button>`}</div>`).join('')||(ro?'<span class="hint">keine</span>':'')}
+      ${bs.length?'':figuren(e)}
+      <div class="thumbs">${bs.map((b,i)=>`<div class="th"><img src="${esc(b)}" alt="Bild ${i+1}">${ro?'':`<button data-act="exImgDel" data-v="${e.nr}" data-i="${i}" aria-label="Bild ${i+1} entfernen">×</button>`}</div>`).join('')||(ro?'<span class="hint">keine eigenen Bilder</span>':'')}
         ${ro?'':`<label class="btn small" style="align-self:center">Bilder hinzufügen<input type="file" accept="image/*" multiple hidden data-chg="exImg" data-nr="${e.nr}"></label>`}</div>
       <div><b>Videos</b> ${ro?'':'<span class="hint">Links (YouTube, Vimeo, Cloud) halten die Datei klein; Videodateien bis 20 MB werden direkt eingebettet</span>'}</div>
       ${vs.map((v,i)=>`<div class="vl"><span class="chip plain">${v.typ==='link'?'Link':'Datei, '+mb(v.size||0)}</span>
@@ -1859,7 +1924,7 @@ const ACT={
     const steps=[{k:'warm',min:r.warm},...r.blocks.map(x=>({k:'ex',nr:x.e.nr,min:x.min})),{k:'cool',min:r.cool}];
     twOpen({steps,i:0,left:r.warm*60000},true);},
   twResume:()=>{const s=twSaved();if(!s){render();return;}twOpen({steps:s.steps,i:s.i,round:s.round||0,left:s.left,active:s.active||0},false);},
-  twToggle:()=>{if(TW.end)twPause();else{if(TW.left<=0){const z=twZeit(TW.steps[TW.i]);TW.round=(TW.round+1)%(z.sets*z.sides);TW.left=z.ms;}twRun();}twSave();twUpdate();},
+  twToggle:()=>{if(TW.end)twPause();else{if(TW.left<=0){const z=twZeit(TW.steps[TW.i]);TW.round=(TW.round+1)%(z.iv?z.iv.length:z.sets*z.sides);TW.left=z.ms;}twRun();}twSave();twUpdate();},
   twPrev:()=>twGo(TW.i-1),
   twNext:()=>twGo(TW.i+1),
   twPlus:()=>{const run=!!TW.end||twLeft()<=0;twPause();TW.left+=60000;if(run)twRun();twSave();twUpdate();},
